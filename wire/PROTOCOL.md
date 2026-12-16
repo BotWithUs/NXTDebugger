@@ -1058,7 +1058,10 @@ stored a rectangle would drift the moment the UI relaid out, the window
 resized, or a scrollpane moved. The agent stores the `(iface, comp)` pair and
 re-resolves the rect on the game thread once per tick. `debug_draw_list`
 reports the last resolved rect as `rect` alongside a `resolved` flag; a
-renderer skips an unresolved command rather than drawing a stale one.
+renderer skips an unresolved command rather than drawing a stale one. A
+component row is screen space and still carries `needs_resolve: true` - see
+"`needs_resolve`" below for why that, and not `space`, is what makes
+`resolved` mean something.
 
 ### World space
 
@@ -1111,7 +1114,7 @@ alongside `resolved`:
 
 | project | resolved | meaning |
 |---|---|---|
-| **n/a** | - | nothing was projected. Every screen-space command, **including `highlight_component`** - a component's rect is re-read from the live interface tree, not projected, so no camera is involved and no projection outcome describes it |
+| **n/a** | - | nothing was projected. Every screen-space command, **including `highlight_component`** - a component's rect is re-read from the live interface tree, not projected, so no camera is involved and no projection outcome describes it. **n/a** says nothing about whether the row is resolved: a component is screen space, is not projected, and is still resolved every tick. Read **needs_resolve** for that, not **project** or **space** |
 | **ok** | true | in front of the camera and inside the scene viewport |
 | **off_viewport** | true | in front of the camera, outside the viewport rect. The coordinates are **real and clampable** - negative values are normal - and are safe to draw an off-screen edge marker from |
 | **behind_camera** | false | no usable screen position exists: at or behind the camera plane, a NaN in the transform, or the near-clip blow-up |
@@ -1438,12 +1441,49 @@ collection rotates, so nothing is starved — and `debug_draw_stats.resolve_over
 counts the ticks on which that happened. A non-zero value means some highlight
 geometry is lagging the game by a tick or more.
 Each `debug_draw_list` item carries `key`, `kind`, `space`, `plane`, `project`,
-`color`, `thickness`, `z`, `filled`, `closed`, `geom`, `resolved`, `rect`,
-`ttl_ms`, `font` and `text`. `text` is populated for `text` commands and for
+`color`, `thickness`, `z`, `filled`, `closed`, `geom`, `needs_resolve`,
+`resolved`, `rect`, `ttl_ms`, `font` and `text`. `text` is populated for `text` commands and for
 the label on a `component`, `entity` or `tile` highlight, and is empty for
 every other kind. `plane` is 0 for screen-space commands. `project` is `n/a`
 for screen-space commands and one of the four world outcomes otherwise - see
 "World space" above, and read it rather than collapsing it into `resolved`.
+
+#### `needs_resolve` - whether `resolved` is a health bit for this row
+
+**Check `needs_resolve` before you read `resolved` as a health bit.** It is
+`true` when the agent has to re-derive the command's geometry on the game
+thread every tick, and that is exactly when `resolved` and `rect` mean
+something. The rule is:
+
+- the kind is `component`, `entity` or `tile` (it names a thing, so the agent
+  has to ask the game where that thing is), **or**
+- `space` is `world`, whatever the kind (it has to be projected, because the
+  camera moves).
+
+`highlight_component` is the case worth naming. It is screen space and it
+still resolves: its row has `space: "screen"`, `project: "n/a"` and
+`needs_resolve: true`. So neither `space` nor `project` can stand in for this
+field.
+
+**When `needs_resolve` is `false`, the command is drawn straight from `geom`.**
+That covers every screen-space `rect`, `line`, `ellipse`, `poly` and `text`.
+The agent never resolves such a command, so `resolved: false` and
+`rect: [0, 0, 0, 0]` are its correct, working state, not a failure. A consumer
+that reports those rows as "unresolved" is reporting a fault on a drawing that
+is on screen. When `needs_resolve` is `true`, `resolved: false` is real: the
+target is gone, off this floor, not yet in the scene, or behind the camera
+(read `project` for which).
+
+`needs_resolve` adds no new state. The agent computes it from `kind` and
+`space` with the same predicate its resolver uses to pick commands each tick,
+so it cannot disagree with what the resolver actually does.
+
+**It is newer than the rest of the row, so treat it as optional.** It was added
+without a protocol-version bump, because it is an extra key in an RPC reply and
+the SHM layout did not move. An agent at the same protocol version that
+predates the field omits it. A consumer that finds no `needs_resolve` key
+should derive it from `kind` and `space` with the rule above, and must not
+treat a missing key as `false`.
 
 `debug_draw_list` is **paged** — `limit` defaults to and is capped at 128 rows,
 which is what keeps the one response on this wire that could otherwise approach
