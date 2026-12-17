@@ -2,6 +2,7 @@
 
 #include "app/App.h"
 #include "app/Theme.h"
+#include "wire/Following.h"
 #include "wire/LocalPlayer.h"
 #include "wire/SnapshotReader.h"
 
@@ -34,8 +35,6 @@ const char *SkillName(int typeId)
     return "?";
 }
 
-// KeyLine for an optional id field, rendering "(none)" for the -1 sentinel the
-// wire uses (followingIndex, spotAnimId).
 // Raw v21 facing in client units (16384 per turn); see PROTOCOL.md §2.8.
 // "(unknown)" for the 0xFFFF sentinel, and an explicit flag for any value the
 // producer's invariant says cannot appear.
@@ -57,6 +56,8 @@ void KeyLineFacing(uint16_t v)
     theme::KeyLine("facing", buf);
 }
 
+// KeyLine for an optional id field, rendering "(none)" for the -1 sentinel the
+// wire uses (spotAnimId).
 void KeyLineId(const char *label, int id)
 {
     char buf[24];
@@ -122,7 +123,10 @@ void DrawLocationCard(const nxt::ipc::LocalPlayer &self)
     theme::KeyLine("server index", idx);
     theme::KeyLine("moving", (self.flags & nxt::ipc::kFlagMoving) ? "yes" : "no");
     theme::KeyLine("members", self.isMember ? "yes" : "no");
-    KeyLineId("following", self.followingIndex);
+    // v26: the full i32 index and its kind, e.g. "npc 40000" or "player 325".
+    char following[48];
+    wire::FormatFollowing(following, sizeof(following), self.flags, self.followingIndex);
+    theme::KeyLine("following", following);
     theme::EndCard();
 }
 

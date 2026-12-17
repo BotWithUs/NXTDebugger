@@ -1,4 +1,4 @@
-# BotWithUs agent wire protocol — v25
+# BotWithUs agent wire protocol — v26
 
 How to read live RuneScape 3 state out of the BotWithUs agent, and how to drive
 it, from **any language**. This is the normative description of the bytes; the
@@ -29,7 +29,21 @@ every client logic step (~20ms) and costs a consumer nothing but a memory read.
 
 ## 1. Versioning
 
-`kProtocolVersion` is **25**.
+`kProtocolVersion` is **26**.
+
+v26 widened **`followingIndex`** from i16 to i32 and published the **kind** of
+the follow target. Through v25 the field was the client's i32 narrowed to i16,
+so an NPC index of `0x8000` or more wrapped negative (`0xFFFF` read as `-1`,
+"none"), and nothing said whether the index named an NPC or a player. In
+`NpcEntry`, `PlayerEntry` and `LocalPlayer` the u16 `orientation` and
+`followingIndex` swap places: `orientation` moves to the old 2-byte slot
+(`NpcEntry` 36 -> 14, `PlayerEntry` 28 -> 10, `LocalPlayer` 32 -> 14) and
+`followingIndex` becomes an i32 in the old `orientation` slot plus the two pad
+bytes after it (`NpcEntry` 36, `PlayerEntry` 28, `LocalPlayer` 32). Two new
+`flags` bits carry the kind: `kFlagFollowingNpc` (0x04) and
+`kFlagFollowingPlayer` (0x08) (§2.8, *Follow target*). No row size and no
+`Snapshot` offset changed. A v25 consumer reading `orientation` at its old
+offset reads half of `followingIndex`, so this is a hard bump.
 
 v25 (NXTLibrary #54) added the **server tile** and moved every field from
 `locationCount` on by +16392 bytes: `PlayerEntry` 48 -> 56 and `LocalPlayer`
@@ -68,7 +82,7 @@ user as the client.
 Then validate, in this order:
 
 1. `magic` == `0x5354584E` (`'N','X','T','S'` LE). Wrong magic → not our region.
-2. `version` == `25`. Mismatch → refuse (see §1).
+2. `version` == `26`. Mismatch → refuse (see §1).
 3. `headerSize` == 64 and `snapshotSize` == 469192 as a sanity check.
 
 `magic` is the last field the producer writes, with a full barrier, after both
@@ -90,7 +104,7 @@ Agents before NXTLibrary `3c4db5e` left those buffers all zeros instead, so
 | Constant | Value |
 |---|---|
 | `kMagic` | `0x5354584E` |
-| `kProtocolVersion` | 25 |
+| `kProtocolVersion` | 26 |
 | `sizeof(SharedHeader)` | 64 |
 | `sizeof(Snapshot)` | 469192 |
 | snapshot stride (padded to 64B) | 469248 |
@@ -109,7 +123,7 @@ them.
 | field | off | size | notes |
 |---|---|---|---|
 | `magic` | 0 | 4 | `'N','X','T','S'` |
-| `version` | 4 | 4 | == 25 |
+| `version` | 4 | 4 | == 26 |
 | `headerSize` | 8 | 4 | == 64 |
 | `layoutId` | 12 | 4 | reserved, 0 |
 | `snapshotSize` | 16 | 4 | == 469192 |
@@ -238,9 +252,10 @@ compare or substitute them.
 
 Valid only when `gameState == 30 && ownIndex >= 0`, which is the test to use.
 Otherwise the block is zero-filled except where a zero would read as a real
-value: `serverIndex` and `serverTileX`/`serverTileY`/`serverPlane` hold -1, and
-`orientation` holds the `0xFFFF` sentinel (§2.8, *Entity orientation*).
-`tileX`/`tileY`/`plane` read `0`. Agents before NXTLibrary `3c4db5e` published `0`
+value: `serverIndex`, `followingIndex` (**v26+**) and
+`serverTileX`/`serverTileY`/`serverPlane` hold -1, and `orientation` holds the
+`0xFFFF` sentinel (§2.8, *Entity orientation*). `tileX`/`tileY`/`plane` and
+`flags` read `0`. Agents before NXTLibrary `3c4db5e` published `0`
 in `serverIndex` and the server tile, so do not use those as the test either.
 
 | field | off | size |
@@ -250,16 +265,15 @@ in `serverIndex` and the server tile, so do not use those as the test either.
 | `tileX` | 8 | 2 |
 | `tileY` | 10 | 2 |
 | `plane` | 12 | 1 |
-| `flags` | 13 | 1 |
-| `followingIndex` | 14 | 2 |
+| `flags` | 13 | 1 | `kFlagMoving`, `kFlagFollowingNpc`, `kFlagFollowingPlayer` (§2.8) |
+| `orientation` | 14 | 2 | u16, **v26: moved from 32**. §2.8 *Entity orientation*. Authoritative for the local player. |
 | `animationId` | 16 | 4 |
 | `stanceId` | 20 | 4 |
 | `targetIndex` | 24 | 2 |
 | `targetType` | 26 | 1 |
 | `isMember` | 27 | 1 |
 | `spotAnimId` | 28 | 4 |
-| `orientation` | 32 | 2 | u16, **v21+**, §2.8 *Entity orientation*. Authoritative for the local player. |
-| `_orientationPad` | 34 | 2 | zero |
+| `followingIndex` | 32 | 4 | i32, **v26: was i16 at 14**. §2.8 *Follow target*. `-1` = none. |
 | `skillCount` | 36 | 4 |
 | `skills` | 40 | 512 | `SkillEntry[32]`, stride 16 |
 | `runEnergy` | 552 | 4 | i32, **v24+**. Run energy 0..100, the run-orb number. `-1` = unreadable in-world (player state not reachable, or the client channel lacks the offset); `0` outside the world. |
@@ -272,12 +286,13 @@ in `serverIndex` and the server tile, so do not use those as the test either.
 ### 2.8 Entry layouts
 
 Tile coordinates are **absolute world tiles**. `plane` is 0..3.
-`flags` bit 0 (`kFlagMoving`) is set when the entity is moving.
+`flags` bit 0 (`kFlagMoving`) is set when the entity is moving. Bits 2 and 3
+(**v26+**) carry the kind of the follow target; see *Follow target* below.
 
 **`NpcEntry`** (48) — `serverIndex` 0, `typeId` 4, `tileX` 8, `tileY` 10,
-`plane` 12, `flags` 13, `followingIndex` 14, `animationId` 16, `stanceId` 20,
-`hp` 24, `maxHp` 28, `spotAnimId` 32, `orientation` 36 (u16, **v21+**),
-`_pad0` 38 (u16, zero), `activeTypeId` 40 (i32, **v24+**), `combatLevel` 44
+`plane` 12, `flags` 13, `orientation` 14 (u16, **v26: moved from 36**),
+`animationId` 16, `stanceId` 20, `hp` 24, `maxHp` 28, `spotAnimId` 32,
+`followingIndex` 36 (i32, **v26: was i16 at 14**), `activeTypeId` 40 (i32, **v24+**), `combatLevel` 44
 (i32, **v24+**). `typeId` is the **base** id the server sent, -1 if unresolved;
 `activeTypeId` is the morph-resolved id the client names and shows options for
 (equal to `typeId` without a morph, -1 when the morph resolves to nothing, i.e.
@@ -286,9 +301,9 @@ per-instance level the client shows (0 for non-combat NPCs).
 `animationId`/`spotAnimId` are -1 when inactive; `followingIndex` -1 if none.
 
 **`PlayerEntry`** (56) — `serverIndex` 0, `tileX` 4, `tileY` 6, `plane` 8,
-`flags` 9, `followingIndex` 10, `animationId` 12, `stanceId` 16,
-`combatLevel` 20, `spotAnimId` 24, `orientation` 28 (u16, **v21+**),
-`_pad0` 30 (u16, zero), `name` 32 (char[16], **v24+**), `serverTileX` 48 (i16, **v25+**), `serverTileY` 50
+`flags` 9, `orientation` 10 (u16, **v26: moved from 28**), `animationId` 12,
+`stanceId` 16, `combatLevel` 20, `spotAnimId` 24, `followingIndex` 28 (i32,
+**v26: was i16 at 10**), `name` 32 (char[16], **v24+**), `serverTileX` 48 (i16, **v25+**), `serverTileY` 50
 (i16, **v25+**), `serverPlane` 52 (i8, **v25+**), `_serverTilePad` 53 (3 bytes,
 zero). `name` is the display
 name in UTF-8, always NUL-terminated with the unused bytes zero; at most 15
@@ -297,6 +312,23 @@ is set when the client's name was longer. It is `""` until the client has
 decoded the player's appearance. A name can contain U+00A0 (bytes C2 A0) where
 a space is expected; normalise it before comparing with user input. The own
 row's name equals `get_account_info.display_name`.
+
+**Follow target** (**v26+**) — `followingIndex` on `LocalPlayer`, `NpcEntry`
+and `PlayerEntry` is the server index of the entity this one follows or faces,
+as the client holds it: a little-endian **i32**, `-1` for none. NPC indices run
+`0..65534`, so values of `0x8000` and up are legitimate; player indices run
+`1..2047`. Two bits of the row's `flags` byte say which list the index is in:
+
+| bit | mask | name | meaning |
+|---:|---:|---|---|
+| 2 | `0x04` | `kFlagFollowingNpc` | the target is an NPC (`npcs[]`) |
+| 3 | `0x08` | `kFlagFollowingPlayer` | the target is a player (`players[]`) |
+
+Producer invariant: following ⇔ `followingIndex != -1` ⇔ exactly one of the two
+bits is set. Any other combination (both bits, a bit with `-1`, an index with
+neither bit) is a producer bug; the reference consumer shows it as `BAD`. Treat
+the bits as the predicate and the index as the value: "NPC 325" and "player 325"
+are different targets. Through v25 the field was an i16 with no kind.
 
 **Server tile** (**v25+**) — `tileX`/`tileY` are where the entity is drawn;
 `serverTileX`/`serverTileY` are where it is going: the newest step in its walk

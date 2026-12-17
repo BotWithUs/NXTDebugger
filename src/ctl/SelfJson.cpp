@@ -1,5 +1,6 @@
 #include "ctl/SelfJson.h"
 
+#include "wire/Following.h"
 #include "wire/LocalPlayer.h"
 
 #include <algorithm>
@@ -7,6 +8,22 @@
 
 namespace nxtdbg::ctl
 {
+
+JsonValue FollowingTypeJson(uint8_t flags, int32_t followingIndex)
+{
+    switch (wire::DecodeFollowingKind(flags, followingIndex))
+    {
+    case wire::FollowingKind::None:
+        return JNull();
+    case wire::FollowingKind::Npc:
+        return JStr("npc");
+    case wire::FollowingKind::Player:
+        return JStr("player");
+    case wire::FollowingKind::Inconsistent:
+        break;
+    }
+    return JStr("bad");
+}
 
 JsonValue StatusPlayerJson(const nxt::ipc::Snapshot &s)
 {
@@ -24,6 +41,8 @@ JsonValue StatusPlayerJson(const nxt::ipc::Snapshot &s)
     Put(player, "animation", JInt(p.animationId));
     Put(player, "orientation", JInt(p.orientation));
     Put(player, "target_index", JInt(p.targetIndex));
+    Put(player, "following", JInt(p.followingIndex));
+    Put(player, "following_type", FollowingTypeJson(p.flags, p.followingIndex));
     Put(player, "flags", JInt(p.flags));
     return player;
 }
@@ -44,6 +63,8 @@ JsonValue SceneSelfJson(const nxt::ipc::Snapshot &s)
     Put(self, "anim", JInt(p.animationId));
     Put(self, "spot_anim", JInt(p.spotAnimId));
     Put(self, "target", JInt(p.targetIndex));
+    Put(self, "following", JInt(p.followingIndex));
+    Put(self, "following_type", FollowingTypeJson(p.flags, p.followingIndex));
     const uint32_t skills = std::min<uint32_t>(p.skillCount, nxt::ipc::kSkillCap);
     for (uint32_t i = 0; i < skills; ++i)
     {

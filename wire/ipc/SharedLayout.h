@@ -22,6 +22,24 @@ namespace nxt::ipc {
 
 // Magic = 'N' 'X' 'T' 'S' little-endian. Consumers verify before binding.
 inline constexpr uint32_t kMagic           = 0x5354584Eu;
+// v26 widened followingIndex from i16 to i32 and published the follow target's
+// kind. The client holds the target as a signed i32 (a zero-extended u16
+// server index, or -1) plus a u8 kind (1 NPC, 2 player); NPC indices run to
+// 65534, so the old i16 wrapped every NPC index >= 0x8000 negative (0xFFFF read
+// as -1, "none"), and without the kind NPC 325 and player 325 were the same
+// value. Each row swaps two fields so that no size changes:
+//   * NpcEntry: orientation 36 -> 14, followingIndex i16 @14 -> i32 @36 (the
+//     old _pad0 at 38 is absorbed).
+//   * PlayerEntry: orientation 28 -> 10, followingIndex i16 @10 -> i32 @28 (the
+//     old _pad0 at 30 is absorbed).
+//   * LocalPlayer: orientation 32 -> 14, followingIndex i16 @14 -> i32 @32 (the
+//     old _orientationPad at 34 is absorbed).
+// Two new bits in each row's flags byte give the kind: kFlagFollowingNpc and
+// kFlagFollowingPlayer. following <=> followingIndex != -1 <=> exactly one of
+// the two bits is set. Every row size, every other field offset and
+// sizeof(Snapshot) (469192) are unchanged, but a v25 reader would read
+// orientation out of half of followingIndex, so this is a hard version bump.
+//
 // v25 added the server tile: where the server has told the client the entity is
 // going, as opposed to tileX/tileY, the visual tile it is drawn on.
 //   * PlayerEntry 48 -> 56: serverTileX at +48, serverTileY at +50, serverPlane
@@ -148,7 +166,7 @@ inline constexpr uint32_t kMagic           = 0x5354584Eu;
 // v13 dropped the per-interface ifaceVersions[] array. Interface state is now
 // read fresh on demand via the RPC handlers, so the consumer no longer caches
 // component results behind an invalidation token.
-inline constexpr uint32_t kProtocolVersion = 25;
+inline constexpr uint32_t kProtocolVersion = 26;
 
 // Caps mirror the game's own protocol caps:
 //   - NPCs: the client tracks at most 1024 loaded NPCs.
@@ -251,12 +269,17 @@ inline constexpr uint32_t kOrientationUnitsPerTurn = 16384u;
 static_assert(kOrientationMask + 1u == kOrientationUnitsPerTurn);
 static_assert(kOrientationUnknown > kOrientationMask);
 
-// Bit flags shared between NpcEntry and PlayerEntry.
+// Bit flags shared between NpcEntry, PlayerEntry and LocalPlayer.
 inline constexpr uint8_t kFlagMoving = 1u << 0;
 // PlayerEntry only (v24): the client's name was longer than the 15 bytes
 // PlayerEntry::name holds, so name is a prefix. RS3 display names are at most
 // 12 bytes, so a set bit means something unusual, not a long name.
 inline constexpr uint8_t kFlagNameTruncated = 1u << 1;
+// All three rows (v26): the kind of the followingIndex target. Exactly one is
+// set when followingIndex != -1, and neither when it is -1. A consumer derives
+// "npc" / "player" / none from these two bits and nothing else.
+inline constexpr uint8_t kFlagFollowingNpc    = 1u << 2;
+inline constexpr uint8_t kFlagFollowingPlayer = 1u << 3;
 // Capacity of PlayerEntry::name including the terminating NUL.
 inline constexpr uint32_t kPlayerNameCap = 16;
 
@@ -275,21 +298,27 @@ struct NpcEntry {
     int16_t  tileX;           // 8  absolute world tile X; -1 if the entity has no position yet
     int16_t  tileY;           // 10 absolute world tile Y
     int8_t   plane;           // 12 0..3
-    uint8_t  flags;           // 13 kFlagMoving etc.
-    int16_t  followingIndex;  // 14 server index of follow target; -1 if none
+    uint8_t  flags;           // 13 kFlagMoving, kFlagFollowing* etc.
+    uint16_t orientation;     // 14 v21 facing (v26: moved from 36); see kOrientationUnknown
     int32_t  animationId;     // 16 -1 if not playing
     int32_t  stanceId;        // 20
     int32_t  hp;              // 24 current hitpoints
     int32_t  maxHp;           // 28 maximum hitpoints
     int32_t  spotAnimId;      // 32 first active spot anim (graphic) id; -1 if none
-    uint16_t orientation;     // 36 v21 facing; see kOrientationUnknown
-    uint16_t _pad0;           // 38 zero; keeps the row 4-aligned
+    int32_t  followingIndex;  // 36 v26 i32 (was i16 @14): server index of the
+                              //    follow target, 0..65534 for an NPC; -1 if
+                              //    none. Kind in flags (kFlagFollowing*).
     int32_t  activeTypeId;    // 40 v24 morph-resolved NpcType id; -1 when the
                               //    morph resolves to nothing (NPC hidden). Equal
                               //    to typeId for an NPC with no morph.
     int32_t  combatLevel;     // 44 v24 per-instance combat level the client shows
 };
-static_assert(offsetof(NpcEntry, orientation) == 36, "NpcEntry orientation offset");
+static_assert(offsetof(NpcEntry, flags) == 13, "NpcEntry flags offset");
+static_assert(offsetof(NpcEntry, orientation) == 14, "v26 NpcEntry orientation offset");
+static_assert(offsetof(NpcEntry, animationId) == 16, "NpcEntry animationId offset");
+static_assert(offsetof(NpcEntry, spotAnimId) == 32, "NpcEntry spotAnimId offset");
+static_assert(offsetof(NpcEntry, followingIndex) == 36, "v26 NpcEntry followingIndex offset");
+static_assert(sizeof(NpcEntry::followingIndex) == 4, "v26 followingIndex is i32");
 static_assert(offsetof(NpcEntry, activeTypeId) == 40, "NpcEntry activeTypeId offset");
 static_assert(offsetof(NpcEntry, combatLevel) == 44, "NpcEntry combatLevel offset");
 static_assert(sizeof(NpcEntry) == 48);
@@ -300,15 +329,16 @@ struct PlayerEntry {
     int16_t  tileX;           // 4
     int16_t  tileY;           // 6
     int8_t   plane;           // 8
-    uint8_t  flags;           // 9
-    int16_t  followingIndex;  // 10
+    uint8_t  flags;           // 9  kFlagMoving, kFlagNameTruncated, kFlagFollowing*
+    uint16_t orientation;     // 10  v21 facing (v26: moved from 28); see
+                              //     kOrientationUnknown. The row for ownIndex
+                              //     is a copy of self.orientation.
     int32_t  animationId;     // 12
     int32_t  stanceId;        // 16
     int32_t  combatLevel;     // 20  0 if the client has not resolved it yet
     int32_t  spotAnimId;      // 24  first active spot anim (graphic) id; -1 if none
-    uint16_t orientation;     // 28  v21 facing; see kOrientationUnknown. The row
-                              //     for ownIndex is a copy of self.orientation.
-    uint16_t _pad0;           // 30  zero; keeps the row 4-aligned
+    int32_t  followingIndex;  // 28  v26 i32 (was i16 @10); -1 if none. Kind in
+                              //     flags (kFlagFollowing*).
     char     name[kPlayerNameCap]; // 32 v24 UTF-8 display name, always
                               //     NUL-terminated; "" until the client has
                               //     decoded the player's appearance. See
@@ -324,7 +354,12 @@ struct PlayerEntry {
     int8_t   serverPlane;     // 52
     uint8_t  _serverTilePad[3]; // 53 zero; keeps the row a multiple of 8
 };
-static_assert(offsetof(PlayerEntry, orientation) == 28, "PlayerEntry orientation offset");
+static_assert(offsetof(PlayerEntry, flags) == 9, "PlayerEntry flags offset");
+static_assert(offsetof(PlayerEntry, orientation) == 10, "v26 PlayerEntry orientation offset");
+static_assert(offsetof(PlayerEntry, animationId) == 12, "PlayerEntry animationId offset");
+static_assert(offsetof(PlayerEntry, spotAnimId) == 24, "PlayerEntry spotAnimId offset");
+static_assert(offsetof(PlayerEntry, followingIndex) == 28, "v26 PlayerEntry followingIndex offset");
+static_assert(sizeof(PlayerEntry::followingIndex) == 4, "v26 followingIndex is i32");
 static_assert(offsetof(PlayerEntry, name) == 32, "PlayerEntry name offset");
 static_assert(offsetof(PlayerEntry, serverTileX) == 48, "PlayerEntry serverTileX offset");
 static_assert(offsetof(PlayerEntry, serverTileY) == 50, "PlayerEntry serverTileY offset");
@@ -348,8 +383,9 @@ static_assert(alignof(SkillEntry) == 4);
 // Self-state block. Valid only when Snapshot::ownIndex >= 0, which the
 // producer sets only in the world (gameState == 30 with a resolved logged-in
 // player). Otherwise the block is zero-filled except where a zero would read as
-// a real value: serverIndex and serverTileX/serverTileY/serverPlane hold -1 and
-// orientation holds kOrientationUnknown (0xFFFF). tileX/tileY/plane read 0, so
+// a real value: serverIndex, followingIndex (v26) and
+// serverTileX/serverTileY/serverPlane hold -1 and orientation holds
+// kOrientationUnknown (0xFFFF). tileX/tileY/plane and flags read 0, so
 // ownIndex remains the validity test. In the world, a self whose scene entity
 // has not resolved yet reports tileX/tileY/plane == -1 and orientation == 0xFFFF.
 struct LocalPlayer {
@@ -358,8 +394,11 @@ struct LocalPlayer {
     int16_t  tileX;           // 8
     int16_t  tileY;           // 10
     int8_t   plane;           // 12
-    uint8_t  flags;           // 13  kFlagMoving etc.
-    int16_t  followingIndex;  // 14
+    uint8_t  flags;           // 13  kFlagMoving, kFlagFollowing* etc.
+    uint16_t orientation;     // 14  v21 facing (v26: moved from 32); see
+                              //     kOrientationUnknown. Authoritative for the
+                              //     local player; the players[] row for
+                              //     ownIndex copies it.
     int32_t  animationId;     // 16
     int32_t  stanceId;        // 20
     int16_t  targetIndex;     // 24
@@ -373,15 +412,15 @@ struct LocalPlayer {
     // implicit padding before producer that the Java side cannot see by formula
     // (it reads every downstream offset arithmetically). spotAnimId alone would
     // make this 548 (4 mod 8); the 4 bytes at 32..35 restore 552. Through v20
-    // they were one u32 pad; v21 gives the first two to orientation and keeps
-    // the last two as _orientationPad, so sizeof stays 552 (0 mod 8). Same
-    // rationale as Snapshot::_reserved0 / _padAfterLocations. NpcEntry (48) and
-    // PlayerEntry (56) are themselves multiples of 8 in v25, so their arrays
-    // need no such pad.
-    uint16_t orientation;     // 32  v21 facing; see kOrientationUnknown.
-                              //     Authoritative for the local player; the
-                              //     players[] row for ownIndex copies it.
-    uint16_t _orientationPad; // 34  zero
+    // they were one u32 pad; v21 gave the first two to orientation and kept the
+    // last two as _orientationPad. v26 moves orientation into the i16 slot at 14
+    // that followingIndex left, and 32..35 become the i32 followingIndex, so
+    // sizeof is unchanged. Same rationale as Snapshot::_reserved0 /
+    // _padAfterLocations. NpcEntry (48) and PlayerEntry (56) are themselves
+    // multiples of 8, so their arrays need no such pad.
+    int32_t  followingIndex;  // 32  v26 i32 (was i16 @14); -1 if none or when
+                              //     the scene entity is unresolved. Kind in
+                              //     flags (kFlagFollowing*).
     uint32_t   skillCount;    // 36
     SkillEntry skills[kSkillCap];  // 40; 32 * 16 = 512 → ends at 552
     // v24. Appended after skills[] so every older offset is unmoved; two i32s
@@ -398,7 +437,13 @@ struct LocalPlayer {
     int8_t   serverPlane;     // 564
     uint8_t  _serverTilePad[3]; // 565 zero; keeps the block a multiple of 8
 };
-static_assert(offsetof(LocalPlayer, orientation) == 32, "LocalPlayer orientation offset");
+static_assert(offsetof(LocalPlayer, flags) == 13, "LocalPlayer flags offset");
+static_assert(offsetof(LocalPlayer, orientation) == 14, "v26 LocalPlayer orientation offset");
+static_assert(offsetof(LocalPlayer, animationId) == 16, "LocalPlayer animationId offset");
+static_assert(offsetof(LocalPlayer, spotAnimId) == 28, "LocalPlayer spotAnimId offset");
+static_assert(offsetof(LocalPlayer, followingIndex) == 32, "v26 LocalPlayer followingIndex offset");
+static_assert(sizeof(LocalPlayer::followingIndex) == 4, "v26 followingIndex is i32");
+static_assert(offsetof(LocalPlayer, skillCount) == 36, "LocalPlayer skillCount offset");
 static_assert(offsetof(LocalPlayer, skills) == 40, "skills offset");
 static_assert(offsetof(LocalPlayer, runEnergy) == 552, "LocalPlayer runEnergy offset");
 static_assert(offsetof(LocalPlayer, runWeight) == 556, "LocalPlayer runWeight offset");
@@ -406,7 +451,7 @@ static_assert(offsetof(LocalPlayer, serverTileX) == 560, "LocalPlayer serverTile
 static_assert(offsetof(LocalPlayer, serverTileY) == 562, "LocalPlayer serverTileY offset");
 static_assert(offsetof(LocalPlayer, serverPlane) == 564, "LocalPlayer serverPlane offset");
 static_assert(sizeof(LocalPlayer) == 568 && sizeof(LocalPlayer) % 8 == 0,
-              "LocalPlayer size moved; v25 is 568 and must stay a multiple of 8");
+              "LocalPlayer size moved; v26 is 568 and must stay a multiple of 8");
 static_assert(sizeof(LocalPlayer) == 56 + sizeof(SkillEntry) * kSkillCap,
               "LocalPlayer has unexpected trailing padding");
 
@@ -939,10 +984,13 @@ static_assert(sizeof(Snapshot) == 76 + sizeof(DynamicRegion)
                                 + sizeof(uint32_t)        * kDynChunkCap,
               "Snapshot has unexpected trailing padding");
 
-// Absolute pins on the v25 layout. Every other assert above is expressed
+// Absolute pins on the v26 layout. Every other assert above is expressed
 // relatively, which means two simultaneous cap edits could cancel out and still
 // pass the whole chain. These cannot — update them deliberately, never
 // mechanically, and only when the wire genuinely moved.
+//
+// v26: fields moved only inside NpcEntry, PlayerEntry and LocalPlayer (see the
+// row asserts); no row size changed, so every value below equals v25's.
 //
 // v25: self grows 8 and players[] 8 * kPlayerCap, so players moves by 8 and
 // every field from locationCount on moves by 16392. players was 49744,
@@ -964,17 +1012,17 @@ static_assert(sizeof(Snapshot) == 76 + sizeof(DynamicRegion)
 // 345224 and sizeof(Snapshot) 410800 in v21; v21 itself moved both by
 // 4 * (kNpcCap + kPlayerCap) = 12288 for the orientation field (332936 /
 // 398512 in v20, and 300168 / 365744 in v19).
-static_assert(offsetof(Snapshot, players) == 49752, "v25 players offset drifted");
-static_assert(offsetof(Snapshot, openIfaceCount) == 377736, "v25 openIfaceCount offset drifted");
-static_assert(offsetof(Snapshot, openIfaceTotal) == 377740, "v25 openIfaceTotal offset drifted");
-static_assert(offsetof(Snapshot, openIfaces) == 377744, "v25 openIfaces offset drifted");
-static_assert(offsetof(Snapshot, openIfaceFlags) == 378768, "v25 openIfaceFlags offset drifted");
-static_assert(offsetof(Snapshot, groundItemCount) == 379028, "v25 groundItemCount offset drifted");
-static_assert(offsetof(Snapshot, dynRegion) == 403616, "v25 dynRegion offset drifted");
+static_assert(offsetof(Snapshot, players) == 49752, "v26 players offset drifted");
+static_assert(offsetof(Snapshot, openIfaceCount) == 377736, "v26 openIfaceCount offset drifted");
+static_assert(offsetof(Snapshot, openIfaceTotal) == 377740, "v26 openIfaceTotal offset drifted");
+static_assert(offsetof(Snapshot, openIfaces) == 377744, "v26 openIfaces offset drifted");
+static_assert(offsetof(Snapshot, openIfaceFlags) == 378768, "v26 openIfaceFlags offset drifted");
+static_assert(offsetof(Snapshot, groundItemCount) == 379028, "v26 groundItemCount offset drifted");
+static_assert(offsetof(Snapshot, dynRegion) == 403616, "v26 dynRegion offset drifted");
 // Literal, deliberately NOT written as `403656 + sizeof(uint32_t) * kDynChunkCap`
 // — that form is parameterised on the cap and would keep passing through a cap
 // change, which is exactly the drift this assert exists to catch.
-static_assert(sizeof(Snapshot) == 469192, "v25 Snapshot size drifted");
+static_assert(sizeof(Snapshot) == 469192, "v26 Snapshot size drifted");
 static_assert(sizeof(Snapshot) % 8 == 0, "Snapshot must stay 8-aligned end-to-end");
 
 // Header sits at offset 0. 64-byte aligned so it sits on a single cache line.

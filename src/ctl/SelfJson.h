@@ -12,4 +12,8 @@ namespace nxtdbg::ctl
 JsonValue StatusPlayerJson(const nxt::ipc::Snapshot &s);  // status: "player"
 JsonValue SceneSelfJson(const nxt::ipc::Snapshot &s);     // scene: "self"
 
+// The v26 follow-target kind as the pipe reports it beside "following": "npc",
+// "player", null for none, "bad" when the row's index and kind bits disagree.
+JsonValue FollowingTypeJson(uint8_t flags, int32_t followingIndex);
+
 }
