@@ -99,8 +99,17 @@ void FormatEventBody(const EventRecord &r, char *out, size_t n)
         {
             if (r.bodyLen < sizeof(BreakStartedBody)) break;
             auto *b = reinterpret_cast<const BreakStartedBody *>(r.body);
-            std::snprintf(out, n, "%ds  fatigue=%.2f  risk=%.2f",
-                          b->durationSeconds, b->fatigue, b->risk);
+            // fatigue and risk are reserved and always 0.0; show them only if
+            // a producer ever sends something else.
+            if (b->fatigue == 0.0 && b->risk == 0.0)
+            {
+                std::snprintf(out, n, "%ds", b->durationSeconds);
+            }
+            else
+            {
+                std::snprintf(out, n, "%ds  reserved: fatigue=%.2f  risk=%.2f",
+                              b->durationSeconds, b->fatigue, b->risk);
+            }
             break;
         }
         case kEventWalkArrived:
