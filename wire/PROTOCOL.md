@@ -316,8 +316,9 @@ row's name equals `get_account_info.display_name`.
 **Follow target** (**v26+**) — `followingIndex` on `LocalPlayer`, `NpcEntry`
 and `PlayerEntry` is the server index of the entity this one follows or faces,
 as the client holds it: a little-endian **i32**, `-1` for none. NPC indices run
-`0..65534`, so values of `0x8000` and up are legitimate; player indices run
-`1..2047`. Two bits of the row's `flags` byte say which list the index is in:
+`0..65535`, so values of `0x8000` and up are legitimate (`65535` can arrive and
+names no loaded NPC); player indices run `1..2047`. The producer publishes `-1`
+with neither bit for any raw value outside `0..0xFFFF`. Two bits of the row's `flags` byte say which list the index is in:
 
 | bit | mask | name | meaning |
 |---:|---:|---|---|

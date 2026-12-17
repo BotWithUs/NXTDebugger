@@ -25,9 +25,12 @@ inline constexpr uint32_t kMagic           = 0x5354584Eu;
 // v26 widened followingIndex from i16 to i32 and published the follow target's
 // kind. The client holds the target as a signed i32 (a zero-extended u16
 // server index, or -1) plus a u8 kind (1 NPC, 2 player); NPC indices run to
-// 65534, so the old i16 wrapped every NPC index >= 0x8000 negative (0xFFFF read
+// 65535, so the old i16 wrapped every NPC index >= 0x8000 negative (0xFFFF read
 // as -1, "none"), and without the kind NPC 325 and player 325 were the same
-// value. Each row swaps two fields so that no size changes:
+// value. NPC indices are 0..65535 on the wire (65535 can arrive from the face
+// mask and names no loaded NPC); the producer publishes -1 for any raw index
+// outside 0..0xFFFF, whatever the kind. Each row swaps two fields so that no
+// size changes:
 //   * NpcEntry: orientation 36 -> 14, followingIndex i16 @14 -> i32 @36 (the
 //     old _pad0 at 38 is absorbed).
 //   * PlayerEntry: orientation 28 -> 10, followingIndex i16 @10 -> i32 @28 (the
@@ -306,8 +309,9 @@ struct NpcEntry {
     int32_t  maxHp;           // 28 maximum hitpoints
     int32_t  spotAnimId;      // 32 first active spot anim (graphic) id; -1 if none
     int32_t  followingIndex;  // 36 v26 i32 (was i16 @14): server index of the
-                              //    follow target, 0..65534 for an NPC; -1 if
-                              //    none. Kind in flags (kFlagFollowing*).
+                              //    follow target, 0..65535 for an NPC; -1 if
+                              //    none or the raw value was outside
+                              //    0..0xFFFF. Kind in flags (kFlagFollowing*).
     int32_t  activeTypeId;    // 40 v24 morph-resolved NpcType id; -1 when the
                               //    morph resolves to nothing (NPC hidden). Equal
                               //    to typeId for an NPC with no morph.

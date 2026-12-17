@@ -178,10 +178,10 @@ void TestFollowingRowBytes()
     CheckEq("player->player row: followingIndex @28", pp.followingIndex, 325);
     CheckFollowText("player->player row: text", pp.flags, pp.followingIndex, "player 325");
 
-    const auto self = RowFromBytes<nxt::ipc::LocalPlayer>(13, kNpc, 14, kFacing, 32, 65534);
+    const auto self = RowFromBytes<nxt::ipc::LocalPlayer>(13, kNpc, 14, kFacing, 32, 65535);
     CheckEq("self: orientation @14", self.orientation, kFacing);
-    CheckEq("self: followingIndex i32 @32 (65534, top NPC index)", self.followingIndex, 65534);
-    CheckFollowText("self: text", self.flags, self.followingIndex, "npc 65534");
+    CheckEq("self: followingIndex i32 @32 (65535, top NPC index)", self.followingIndex, 65535);
+    CheckFollowText("self: text", self.flags, self.followingIndex, "npc 65535");
 
     const auto none = RowFromBytes<nxt::ipc::NpcEntry>(13, 0x01, 14, 0xFFFF, 36, -1);
     CheckEq("none: orientation unknown @14", none.orientation, 0xFFFF);
