@@ -636,7 +636,7 @@ All fields int32 at 4-byte strides unless noted.
 | `HitmarkBody` (20) | `targetServerIndex` 0, `targetType` 4 (i8), `hitmarkType` 8, `damage` 12, `cycle` 16 |
 | `HeadbarBody` (16) | `targetServerIndex` 0, `targetType` 4 (i8), `headbarType` 8, `value` 12 |
 | `SpotAnimBody` (20) | `targetServerIndex` 0 (-1 if world-anchored), `targetType` 4 (i8), `spotAnimId` 8, `tileX` 12 (i16), `tileY` 14 (i16), `plane` 16 (i8) |
-| `KeyInputBody` (8) | `key` 0 (u32 Win32 VK code), `isAlt` 4, `isCtrl` 5, `isShift` 6 (u8 each) |
+| `KeyInputBody` (8) | `key` 0 (u32 Win32 VK code), `isAlt` 4, `isCtrl` 5, `isShift` 6, `flags` 7 (u8 each) |
 | `TokenRefreshFiredBody` (16) | `expirySec` 0 (u64), `secondsRemainingAtFire` 8 (i64) |
 | `TokenRefreshedBody` (16) | `expirySec` 0 (u64), `secondsUntilExpiry` 8 (i64) |
 | `BreakStartedBody` (24) | `durationSeconds` 0, *pad* 4, `fatigue` 8 (f64, [0,1]), `risk` 16 (f64) |
@@ -644,6 +644,14 @@ All fields int32 at 4-byte strides unless noted.
 | `ChatMessageBody` (112) | `msgType` 0, `senderLen` 4 (u16), `textLen` 6 (u16), `buf` 8 |
 
 `targetType`: 0 = player, 1 = npc.
+
+`KeyInputBody` is one key-down as the game received it. `key` is the generic
+VK (`VK_SHIFT`/`VK_CONTROL`/`VK_MENU`, not left/right), and the three modifier
+bytes include the key itself. `flags` was padding (always 0) on older agents; its
+bits are 1 synthetic (sent by `send_key`), 2 a text input held the keyboard
+(chat line, a prompt, or a focused input or list component), 4 autorepeat of a
+key already held (not set while the developer console is open). Ignore unknown
+bits. Key-up is not reported, and will never be signalled through a `flags` bit.
 
 `ChatMessageBody.buf` holds both strings back to back, UTF-8, **not**
 NUL-terminated: sender is `buf[0 .. senderLen)`, text is
@@ -701,20 +709,31 @@ no game memory, so it answers at every login state.
 
 | Group | Methods |
 |---|---|
-| Meta | `rpc.ping`, `rpc.list_methods`, `rpc.client_count`, `rpc.agent_info` |
+| Meta | `rpc.ping`, `rpc.list_methods`, `rpc.client_count`, `rpc.agent_info`, `rpc.agent_health` |
+| Diagnostics | `perf_stats`, `perf_disable`, `perf_enable` |
 | Licensing | `agent.set_license` |
 | Broker | `_debug.subscribe`, `_debug.unsubscribe`, `_debug.publish` |
 | Clocks / state | `get_game_cycle`, `get_login_state` |
 | Action queue | `queue_action`, `queue_actions`, `get_action_queue_size`, `clear_action_queue`, `get_action_history`, `get_last_action_time`, `set_actions_blocked`, `are_actions_blocked`, `get_anchor_config`, `set_anchor_config`, `_debug.action_target` |
-| Session | `set_world`, `change_login_state`, `login_to_lobby`, `login_to_game`, `exit_to_lobby`, `get_auto_login`, `set_auto_login`, `get_token_refresher`, `set_token_refresher`, `trigger_token_refresh`, `schedule_break`, `interrupt_break`, `get_account_info`, `get_current_world` |
+| Session | `set_world`, `change_login_state`, `login_to_lobby`, `login_to_game`, `exit_to_lobby`, `logout`, `get_auto_login`, `set_auto_login`, `get_token_refresher`, `set_token_refresher`, `trigger_token_refresh`, `schedule_break`, `interrupt_break`, `get_account_info`, `get_current_world` |
 | Entities | `get_player_appearance`, `query_hint_arrows`, `get_overhead_text`, `get_headbars` |
+| Client reads | `get_ge_offers`, `get_world_list`, `get_target_mode`, `world_to_screen` |
 | Capture | `take_screenshot`, `start_stream`, `stop_stream` |
-| Scripting / input | `get_script_handle`, `execute_script`, `destroy_script_handle`, `send_key`, `send_click`, `record_move_path`, `click_stats`, `move_stats`, `_debug.inject_click`, `_debug.humanizer_status`, `_debug.move_ring` |
-| Interfaces | `get_component`, `get_components`, `get_static_children`, `get_dynamic_children`, `get_interface_tree`, `find_component_at` |
+| Scripting / input | `get_script_handle`, `execute_script`, `destroy_script_handle`, `send_key`, `set_focus_mode`, `get_focus_mode`, `send_click`, `record_move_path`, `click_stats`, `move_stats`, `_debug.inject_click`, `_debug.humanizer_status`, `_debug.humanizer_device`, `_debug.move_ring`, `_debug.window_threads` |
+| Interfaces | `get_component`, `get_component_ops`, `get_components`, `get_static_children`, `get_dynamic_children`, `get_interface_tree`, `find_component_at` |
 | Proxy | `proxy_status` |
 | Variables | `get_varp`, `get_varps`, `get_varc_int`, `get_varcs_int`, `get_varc_string`, `get_varcs_string`, `get_obj_vars` |
-| Scene queries | `query_spot_anims`, `query_world_map_elements`, `_debug.entity_facing`, `_debug.minimap_probe` |
+| Scene queries | `query_spot_anims`, `query_world_map_elements`, `_debug.entity_facing`, `_debug.minimap_probe`, `_debug.camera_facing` |
 | Debug drawing | `debug_draw_set`, `debug_draw_set_batch`, `debug_draw_clear`, `debug_draw_clear_all`, `debug_draw_list`, `debug_draw_enable`, `debug_draw_stats`, `debug_draw_probe_pixels`, `highlight_component`, `highlight_entity`, `highlight_tile`, `highlight_area` |
+| Telemetry | `telemetry.drain`, `telemetry.state`, `telemetry.peers` |
+| Plugin UI | `ui.get_component`, `ui.create`, `ui.set`, `ui.get`, `ui.canvas`, `ui.order`, `ui.destroy`, `ui.destroy_all`, `ui.list`, `ui.subscribe`, `ui.unsubscribe`, `ui.blur`, `_debug.ui_drop_everything`, `_debug.ui_set_notify`, `_debug.ui_guard_stats` |
+| Debug builds only | `_debug.ui_guard_probe`, `_debug.ui_click`, `_debug.unload`, `_debug.hook_refusal_probe`, `_debug.perf_stall`, `_debug.loc_latency`, `_debug.perf_legacy`, `_debug.packet_order`, `_debug.escort_fault`, `_debug.focus_echo`, `_debug.click_plan`, `_debug.type_list`, `_debug.box_check`, `_debug.ground_ops_census`, `_debug.current_world` |
+
+The **Debug builds only** methods are registered by Debug agent builds alone; a
+Release agent answers `method not found: <name>` for them. Every other method in
+this table, `_debug.*` included, is present in both. `rpc.list_methods` tells you
+which set a given agent has. The `_debug.*` methods are diagnostics and test
+hooks, not data sources: their reply keys can change without notice.
 
 `get_anchor_config` / `set_anchor_config {timeout_ms}` read and set how long the agent
 holds a queued action whose target is not yet clickable before refusing it (event 41);
@@ -749,6 +768,118 @@ diagnostics, not data sources.
 Errors (the message is the code): `not_in_world`, `not_found` (not for
 `query_hint_arrows`), `channel_unsupported`, `game_thread_timeout`. On the beta
 client channel all three always answer `channel_unsupported`.
+
+`logout` takes no params and is the login-screen counterpart of `exit_to_lobby`:
+it queues the Escape menu's Logout and the confirmation popup's Logout, and
+answers `{}` once the clicks are queued, not once the login screen is reached.
+Poll `gameState` for 10. Errors: `not_in_game`, `actions_blocked`,
+`logout_ui_not_found`, `action_queue_full`. If the popup never shows, its click
+is refused (event 41) and nothing else happens. It is a game logout only.
+
+`rpc.agent_health` takes no params, answers in every login state, and returns
+`{v, ok, armed, refused, attempted, base, records}`. `ok` is true when the
+agent's integration with the client is fully active; `armed`, `refused` and
+`attempted` count its install steps, `base` is the client module's load address,
+and `records` is a list of positional per-step tuples whose layout is versioned
+by `v` (currently 1). It is a health check for tooling: test `ok`, and treat
+`records` as opaque.
+
+`perf_stats {reset?: bool}` reports the agent's own cost per game tick:
+`{v, qpc_hz, ticks, record_ns, records_per_tick, overhead_us_per_tick, skip_mask,
+skipped, reset_requested, drain, sections: [{name, skippable, runs, last_us,
+max_us, p50_us, p99_us, mean_us, per_tick_us}], ...}`. `ticks` counts logic
+ticks (about 50 a second, not rendered frames); rank sections by `per_tick_us`.
+`reset` zeroes the counters at the next tick and the reply carries the data from
+before the reset. Sub-maps beyond those listed are diagnostic and may change.
+`perf_disable {section}` and `perf_enable {section?}` both return
+`{skip_mask, skipped: [name]}`. They are a **measurement aid only**: disable skips
+one `skippable` section from the next tick, and enable with no section clears
+every switch. Off by default and never persisted. While a section is skipped,
+what it produces stops updating, so snapshot rows can go stale, the SHM can
+freeze and events can be delayed. Errors: `unknown_section`, `not_skippable`.
+All three answer in any login state.
+
+The four **client reads** run on the game thread and only read state the client
+already holds. Shared errors: `game_thread_timeout`, `not_available` (the client
+structure does not exist yet), `<method>: bad_param <name>`.
+
+- `get_ge_offers {market?: 0|1}` → `{market, offers: [{slot, stage, stageName,
+  type, typeName, itemId, itemCount, soldCount, price, goldFromSale}]}`, always
+  eight slots. A slot is in use when `stage != 0` (1 adding, 2 added,
+  3 verifying, 4 aborting, 5 finished); `type` 0 buy, 1 sell. `price` (per item)
+  and `goldFromSale` can exceed 32 bits. An empty slot's other fields are
+  undefined.
+- `get_world_list` → `{count, total, skipped, truncated, worlds: [{id, flags,
+  activity, locationId, locationName, population, ping}]}`. Empty (`count` 0)
+  until the client has fetched the list, which a login through the lobby does.
+  `truncated` is set past 512 rows. `flags` is the raw bitfield; `0x1` is
+  members. `ping` is unverified and has read 0.
+- `get_target_mode` → `{active, isItem, objId, source: {iface, comp, sub} | nil,
+  verb, name, targetMask}`. `active` is true while an item is selected with "Use"
+  or a spell or ability is armed; `objId` is -1 for a spell or ability. When
+  `active` is false the rest is `{false, -1, nil, "", "", 0}`.
+- `world_to_screen {points: [{x, y, plane?}]}` (1..64 points) →
+  `{viewport: {x, y, width, height} | nil, points: [{result, onScreen, x, y}]}`,
+  in window client pixels. `result` is `ok`, `off_viewport` (x/y still given),
+  `behind_camera`, `unavailable` or `wrong_plane`; x/y are nil for the last three.
+  `onScreen` is true only for `ok`. A tile on another plane than the local
+  player's is refused as `wrong_plane`.
+
+`set_focus_mode {mode: "real" | "agent"}` → `{mode, armed, available}`, and
+`get_focus_mode` → `{mode, armed, available, real_focus_on_view, os_foreground,
+os_focus}`. `real`, the default, leaves the client seeing the OS's own keyboard
+focus, so `send_key` refuses with `not_focused` while the client is in the
+background. `agent` lets a background client accept `send_key` without changing
+the OS foreground window or focus; a real, non-null focus is never overridden.
+While `agent` is armed a background client runs at its foreground frame-rate
+setting. `real_focus_on_view` says whether the OS really focuses the client's
+view, and `os_foreground` / `os_focus` are the OS's foreground and focus windows
+as numbers, so a caller can confirm that nothing outside the client moved.
+Switching back to `real` waits for any `send_key` hold still in flight; if that
+cannot be confirmed in time the call fails with `set_focus_mode: swap_failed`.
+Read `get_focus_mode` for the resulting mode and retry.
+
+`get_component_ops {iface, comp, sub?}` → `{mask, ops: [{op, name, transmits}]}`:
+the right-click ops of one component as the client would list them now, so they
+can differ from the cache's options. `iface` and `comp` are 0..65535; `sub` is a
+slot 0..65535 or -1 (the default) for the component itself. `ops` lists op 1..10
+in ascending order, each with a non-empty UTF-8 `name`. Op N is the op number
+`queue_action`'s COMPONENT action (57) takes as `param1`. `mask` is the
+component's op-flags word: bit N set means op N reaches the server, also given
+per op as `transmits`; read only bits 1..10 as ops. An empty backpack slot
+answers `ops: []`. Errors: `get_component_ops: bad_param <key>`,
+`get_component_ops: not_found` (the component does not resolve, e.g. an
+interface that is not open) and `get_component_ops: not_ready`.
+
+`telemetry.drain {since, max?}` → `{instance, head, oldest, lost, next,
+dropped_total, records: [[seq, kind, t_ms, flags, a, b, c, d, e]]}` drains the
+agent's telemetry record ring from cursor `since`; pass the reply's `next` as the
+next `since`. `max` defaults to 256 and is capped at 512. `lost` counts records
+this caller missed. `since` is required, and a missing or non-integer value fails
+with `telemetry.drain: bad_param since` (`... max` likewise). `telemetry.state` →
+`{instance, game_state, login_status, login_stage, world_id, is_member,
+account_uuid, game_build, t_ms}`; it carries no display name or account name.
+`telemetry.peers` → `{instance, peers: [...]}`, an identity side table that some
+records refer to. Record kinds, their fields and the peer rows belong to the
+launcher, which polls these, and are not specified here. `instance` is fixed for
+the life of an agent, so a poller can tell a new agent behind the same pid from
+a reconnect. `telemetry.state` can fail with `game_thread_timeout`. `telemetry.*`
+calls are kept off `rpc.tap` (§4.5).
+
+`_debug.camera_facing {baseline_units?, min_turn_units?}` returns
+`{in_world, yaw_units}`, with `yaw_units` in `0..16383` (omitted outside the
+world). Given `baseline_units` (0..16383) it always returns all four of
+`{in_world, yaw_units, turn_units, turn_min}`: `turn_units` is the shortest
+absolute turn from the baseline (0 when not in the world) and `turn_min` echoes
+`min_turn_units` (1..8192, default 1), so one reply can be judged on its own. An
+out-of-range value fails with `_debug.camera_facing: bad_param <key>`. `_debug.window_threads` takes no params and
+returns `{ok, game_pid, top_hwnd, top_tid, view_hwnd, view_tid, game_thread_tid,
+view_on_main, view_not_top, top_off_main}`: which thread owns the client's
+top-level window and its view, with the three relations restated as booleans.
+`ok` is false when either window cannot be resolved. `_debug.humanizer_device
+{max?}` returns `{device, profile, ..., frames, moves}`, a diagnostic readout of
+the newest input trace; `max` bounds `moves` and an out-of-range
+value fails with `bad_max`. All three are present in Release builds.
 
 Four gaps worth knowing before you design around them:
 
@@ -1472,19 +1603,178 @@ whose dirty region is empty is processed without uploading anything, so they
 differ in normal operation. `frames_undelivered` is their difference, reported
 as a diagnostic rather than a verdict.
 
+#### Plugin UI — `ui.*`
+
+Native game components, the kind the client's own plugin `ui` module makes,
+created and driven by a caller through the agent. The client draws them itself,
+with its own z-order, scaling and styling. This is an opt-in, additional UI
+route; debug drawing is unchanged. Additive over the RPC pipe; agents without it
+answer `method not found`.
+
+- `ui.get_component {iface, comp, key?}` → handle map with `jagex: true`: a
+  handle on an existing game component, usable only as a `ui.create` parent and
+  a `ui.get` target.
+- `ui.create {parent, type, category?, dynamic?, props?}` → handle map with
+  `jagex: false`. `type` is one of `canvas`, `rectangle`, `line`, `text`,
+  `layer`, `button`, `check`, `input_field`, `slider`, `combo_field`, `list`,
+  `panel`, `grid`; `sprite` and `model` are refused as not supported yet.
+  `category` is 1..234 (0 is refused) and defaults to the parent's own, or 1;
+  `dynamic` defaults to the parent's next free id. An occupied key is refused,
+  never replaced.
+- `ui.set {handle, props}` → `{applied: true}`. Every value is range-checked;
+  an unknown or refused prop fails the whole call and applies nothing.
+- `ui.get {handle, keys?}` → handle map plus readback: `x`, `y`, `width`,
+  `height` (post-layout, parent-relative), `rgba`, `visible`, `restricted`,
+  `clickthrough`, `enabled`, the per-type props below, and `content` only when
+  `keys` is `["content"]` (refused on a restricted field). The readback also
+  carries diagnostic keys that may change.
+- `ui.canvas {handle, ops}` (≤ 128 ops) → `{num_elements}`. Each op is a map
+  `{op, <args>}` with named int arguments, colours `0xRRGGBBAA`:
+  `line {x, y, end_x, end_y, thickness, rgba}`,
+  `outline {x, y, width, height, thickness, rgba}`,
+  `rect {x, y, width, height, rgba}`,
+  `gradient_h` / `gradient_v {x, y, width, height, rgba_start, rgba_end}`,
+  `triangle {x0, y0, x1, y1, x2, y2, rgba}`, `clear`, `undo`. A canvas holds at
+  most 4096 elements; a batch that would pass that is refused before its first
+  op.
+- `ui.order {handle, to: "front" | "back"}` → `{}`.
+- `ui.destroy {handle}` → `{freed}`; `ui.destroy_all` → `{destroyed}`;
+  `ui.list` → `{handles: [handle map]}`. All three see only the caller's own.
+- `ui.subscribe {handle, hook}` → `{subscribed: true}` and
+  `ui.unsubscribe {handle, hook}` → `{unsubscribed}` (false when it was not
+  subscribed). Events arrive on the `ui.event` topic (§4.5).
+- `ui.blur {handle}` → `{blurred}`, for an `input_field`: false when it did not
+  have focus.
+
+**Handle map:** `{handle, type, type_name, iface, comp, key, parent, jagex,
+quarantined}`. `handle` is an opaque u64, never reused; 0 is never valid.
+`iface`/`comp` name the static component (a dynamic child reports its static
+ancestor's), `key` is the dynamic child key or -1, and `parent` is 0 for a game
+component. `type_name` is `line`, `rectangle`, `text`, `canvas`, `button`,
+`check`, `list`, `input_field`, `slider`, `combo_field`, `layer`, `panel`,
+`grid` or `other`.
+
+**Props.** On every type: `x`, `y`, `width`, `height` (ints; `x_parent_pc`,
+`x_self_pc`, `y_parent_pc`, `y_self_pc`, `width_pc`, `height_pc` need their base
+prop in the same call), `rgba`, `clickthrough`, `enabled`. Per type: `line_width`,
+`line_invert` (line); `fill`, `outline_thickness` (rectangle); `text` (text, <
+1024 bytes UTF-8); `label`, `can_toggle`, `toggled` (button); `checked` (check);
+`content`, `filter` (`none`, `alphanumeric`, `numeric`, `quantity`,
+`numbers_as_text`), `max_length` (1..9999) and `stylesheet` (input_field);
+`min`, `max`, `step`, `ticks` (all four together) and `value` (slider);
+`entries` (`[{id, text}]`, ≤ 256, unique ids) and `selected` (combo_field: an id
+or -1; list: an id array within `selection_limit`, 1..255) for combo_field and
+list; `vertical` (panel). Op, drag, target and similar interaction configs are
+refused on every agent component (`ui: prop forbidden on agent components`);
+`hidden`, `font`, `sprite` and a few others are refused as not supported yet.
+`ui.set` does not raise `onselectionchanged`; an `input_field` `content` set
+does raise `oncontentchanged`, after the call returns.
+
+**Hooks** (`ui.subscribe`), with their event `args`:
+
+| Hook | Types | args |
+|---|---|---|
+| onclick, onrelease, onmouseover, onmouseleave | all | [x, y], component-relative |
+| onbuttonpressed | button, check | [current, previous], 0/1 |
+| oncontentchanged | input_field | [reason, content]: reason 0 change, 1 error, 2 submit, 3 submit on Escape, 4 submit on focus loss; content nil on a restricted field |
+| onselectionchanged | slider | [value, 1] |
+| onselectionchanged | combo_field, list | [entry_id, event]: event 0 deselected, 1 selected, 2 max selected, 3 not selectable |
+
+Any other hook name is refused, as is a hook that does not fit the type.
+
+**Rules.**
+
+- **Ownership is per connection.** A handle works only on the connection that
+  made it; another connection's handle is `unknown handle`. When a connection
+  closes, every component it created is destroyed, and when the agent stops,
+  every agent-created component is destroyed.
+- **Game components are parents only.** `ui.set`, `ui.canvas`, `ui.order`,
+  `ui.destroy` and `ui.subscribe` on a `jagex: true` handle are refused.
+- **Handles are re-checked every tick.** One whose component is gone is
+  invalidated, announced on `ui.event` with `hook: "destroyed"`, and calls on it
+  then fail with `unknown handle`.
+- **Server op flags.** An agent component that would carry server-set op flags
+  is destroyed at once: `ui.create` fails with `component inherited server op
+  flags; destroyed`, and an existing handle is invalidated with reason
+  `server_events`. If the flags cannot be read, the same happens with
+  `interface manager unreadable` / reason `interface_unreadable`.
+- **Quarantine.** If a removal does not take, the handle stays listed with
+  `quarantined: true` and the agent retries every tick. Every verb except
+  `ui.unsubscribe` refuses a quarantined handle, and it gets no hook events.
+- **Input focus.** A user's click on an agent `input_field` focuses it inside the
+  client, and while it is focused the game's keys go to the field. `ui.blur` a
+  field when you are done with it. The agent never focuses a field itself.
+
+Three Release-build `_debug.*` methods support tests of this route, not
+scripts: `_debug.ui_drop_everything` → `{released}` destroys every
+connection's components, as agent unload does; `_debug.ui_set_notify` takes and
+returns what `ui.set` does, but a slider `value` and a combo or list `selected`
+raise `onselectionchanged`; `_debug.ui_guard_stats {reset?: bool}` returns a map
+of the route's diagnostic counters, zeroed after the read when `reset` is true.
+
+#### Debug-build diagnostics
+
+Each of these is registered only in Debug agent builds and is for the agent's own
+test scenarios, not for scripts. Shapes are given so a tool can display them; they
+can change without notice.
+
+- `_debug.ui_click {handle, wait?, dry_run?, delay_ticks?, ...}` →
+  `{seq, x, y, result, press_state}`, or `{ok, refusal, cursor_blocker}` with
+  `dry_run`. One test press at the centre of the caller's own plugin-UI
+  component; refused with a reason naming the blocking component when anything
+  else could receive the press.
+- `_debug.ui_guard_probe {handle, path}` → `{}`. Test probe for the plugin-UI
+  route.
+- `_debug.unload` → `{unloading: true}`. Unloads the agent cleanly; the reply is
+  written before teardown.
+- `_debug.hook_refusal_probe {reason}` → `{reason, recorded, site}`. Self-test
+  that a refused install step shows up in `rpc.agent_health`; it touches only
+  memory the agent allocates for the test.
+- `_debug.perf_stall {us}` → `{us}`. Adds a fixed per-tick delay (0 = off,
+  capped at 20000) as a positive control for frame-time measurement.
+- `_debug.loc_latency {armed?}` → `{armed, pending, changes, matched, dropped,
+  last_ticks, max_ticks, mean_ticks}`. Latency probe for scene-object updates.
+- `_debug.perf_legacy {on}` → `{on}`. Before/after switch for performance
+  comparisons.
+- `_debug.packet_order {since?, direction?, entries?}` → a map of ordering
+  counters plus up to `entries` raw entries. Test diagnostic for action
+  dispatch order.
+- `_debug.escort_fault {fault}` → `{accepted}`. Forces an action-dispatch
+  failure (`none` clears it) so a test can show the action is not sent.
+- `_debug.focus_echo {arm?}` → `{armed}`. Test switch for focus reporting.
+- `_debug.click_plan {action_id, param1, param2, param3}` → `{shape, ...}`.
+  Read-only: how the agent would click for that action now.
+- `_debug.type_list {list: "obj" | "loc", id}` → a diagnostic map. Read-only.
+- `_debug.box_check {rounds, timeout_ms?}` (`rounds` 1..64, timeout default
+  10000 ms) → `{done, rounds, parented, kinds}`. Read-only check of the agent's
+  entity bounding boxes against the client's; blocks until done or timed out.
+- `_debug.ground_ops_census {reset?, clear_memo?, pick_near?, since_clears?}` →
+  a diagnostic census map. Read-only apart from the resets it is asked for.
+- `_debug.current_world` → `{read, world_id, host, host_world}`. The current
+  world's id and host, plus the world number parsed from the host (-1 if it does
+  not parse). `read` is false, with -1 / `""`, when the read did not run.
+
 ### 4.5 Broker topics
 
 Subscribe with `_debug.subscribe({topics: [...]})`; matching frames then arrive
 as push envelopes. Only subscribed connections receive pushes, so a client that
 never subscribes is unaffected.
 
-The broker is topic-agnostic — it relays whatever is published. Two topics are
+The broker is topic-agnostic — it relays whatever is published. Three topics are
 in use:
 
 - **`rpc.tap`** — emitted by the agent for every processed RPC.
   `{method, id, t_us, dur_us, params, reply}`, where `params`/`reply` are
   verbatim MsgPack. `_debug.*` calls are excluded so subscribe traffic doesn't
   echo.
+- **`ui.event`** — emitted by the agent for plugin-UI handles (§4.4, Plugin UI),
+  **only to the connection that owns the handle**, and only if it subscribed to
+  `ui.event`. Two shapes: `{handle, hook: "destroyed", reason}` with `reason`
+  one of `parent_gone`, `removed`, `server_events`, `interface_unreadable`
+  (needs no `ui.subscribe`; not sent for the caller's own `ui.destroy` /
+  `ui.destroy_all`, nor when the owning connection closes), and
+  `{handle, hook, args}` for a hook the owner `ui.subscribe`d. An event caused
+  by an agent call arrives **after** that call's reply.
 - **`script.context`** — published by scripting hosts, not the agent.
   `{script, connection?, t_us, kind, ...}` with `kind` one of `state`, `trace`,
   `annotation`.
