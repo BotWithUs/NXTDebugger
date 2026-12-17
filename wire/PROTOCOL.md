@@ -1442,10 +1442,11 @@ counts the ticks on which that happened. A non-zero value means some highlight
 geometry is lagging the game by a tick or more.
 Each `debug_draw_list` item carries `key`, `kind`, `space`, `plane`, `project`,
 `color`, `thickness`, `z`, `filled`, `closed`, `geom`, `needs_resolve`,
-`resolved`, `rect`, `ttl_ms`, `font` and `text`. `text` is populated for `text` commands and for
-the label on a `component`, `entity` or `tile` highlight, and is empty for
-every other kind. `plane` is 0 for screen-space commands. `project` is `n/a`
-for screen-space commands and one of the four world outcomes otherwise - see
+`resolved`, `rect`, `ttl_ms`, `font` and `text`. `text` is populated for
+`text` commands and for the label on a `component`, `entity` or `tile`
+highlight, and is empty for every other kind. `plane` is 0 for screen-space
+commands. `project` is `n/a` for screen-space commands and one of the four
+world outcomes otherwise - see
 "World space" above, and read it rather than collapsing it into `resolved`.
 
 #### `needs_resolve` - whether `resolved` is a health bit for this row
@@ -1470,9 +1471,15 @@ That covers every screen-space `rect`, `line`, `ellipse`, `poly` and `text`.
 The agent never resolves such a command, so `resolved: false` and
 `rect: [0, 0, 0, 0]` are its correct, working state, not a failure. A consumer
 that reports those rows as "unresolved" is reporting a fault on a drawing that
-is on screen. When `needs_resolve` is `true`, `resolved: false` is real: the
-target is gone, off this floor, not yet in the scene, or behind the camera
-(read `project` for which).
+is on screen. When `needs_resolve` is `true`, `resolved: false` is real once
+the command has had a resolver tick: the target is gone, off this floor, not
+yet in the scene, or behind the camera (read `project` for which). Two cases
+are transient rather than faults. A command just set reads `resolved: false`
+until the next game tick resolves it. A command deferred past
+`kMaxResolveTargets` keeps its previous state (`false` if it has never
+resolved) for a tick or more, which `debug_draw_stats.resolve_overflow`
+counts (see the cap note above). A health check should allow a tick before
+it flags a row.
 
 `needs_resolve` adds no new state. The agent computes it from `kind` and
 `space` with the same predicate its resolver uses to pick commands each tick,
