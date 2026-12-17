@@ -953,6 +953,7 @@ void TestActorLabelFields()
     n.maxHp          = 100;
     n.combatLevel    = 12;
     n.followingIndex = 9;
+    n.flags          = nxt::ipc::kFlagFollowingPlayer;
     std::vector<LayerCandidate> out;
     ov::CollectCandidates(LayerId::Npc, *s, 20, kLookup, out);
     const LabelFields all = Fields("name,anim,spot,hp,combat,target");
@@ -963,12 +964,24 @@ void TestActorLabelFields()
     CheckStr("npc: idle fields left out", ov::FormatLabel(all, LayerId::Npc, out[0]),
              "Banker hp 50/100 lvl 12 -> Zezima");
 
-    // Player 11 as well as npc 11: an index with no type names no one.
+    // Player 11 as well as npc 11: the v26 kind bits pick the list, so the
+    // same index names a different entity per bit. Bit 2 is NPC, bit 3 player.
     AddPlayer(*s, 12, 3206, "Lynx");
     s->players[1].followingIndex = 11;
+    s->players[1].flags          = nxt::ipc::kFlagFollowingNpc;
     AddPlayer(*s, 11, 3207, "Twin");
     ov::CollectCandidates(LayerId::Player, *s, 20, kLookup, out);
-    CheckStr("player: ambiguous target is an index",
+    CheckStr("player: npc-kind target names the npc",
+             ov::FormatLabel(Fields("target"), LayerId::Player, out[1]), "-> Banker");
+    s->players[1].flags = nxt::ipc::kFlagFollowingPlayer;
+    ov::CollectCandidates(LayerId::Player, *s, 20, kLookup, out);
+    CheckStr("player: player-kind target names the player",
+             ov::FormatLabel(Fields("target"), LayerId::Player, out[1]), "-> Twin");
+    // A row whose index has no kind bit breaks the producer contract; it falls
+    // back to the untyped rule and names no one between two candidates.
+    s->players[1].flags = 0;
+    ov::CollectCandidates(LayerId::Player, *s, 20, kLookup, out);
+    CheckStr("player: kindless target is an index",
              ov::FormatLabel(Fields("target"), LayerId::Player, out[1]), "-> #11");
     CheckStr("player: no hp in the snapshot",
              ov::FormatLabel(Fields("name,hp"), LayerId::Player, out[1]), "Lynx");

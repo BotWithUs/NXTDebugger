@@ -6,11 +6,13 @@
 // module and the JSON parser, so it builds on any clone. Each CHECK prints what it compared; the
 // exit code is the number of failures, which is what ctest reads.
 
+#include "attach/Session.h"
 #include "cache/Json.h"
 #include "ctl/MsgPackJson.h"
 #include "ctl/SelfJson.h"
 #include "rpc/DrawParams.h"
 #include "rpc/IntText.h"
+#include "wire/Following.h"
 #include "wire/LocalPlayer.h"
 #include "wire/OpenIface.h"
 
@@ -57,13 +59,13 @@ void CheckStr(const char *what, const char *got, const char *want)
     }
 }
 
-// Runtime echo of the v25 figures, so the test log names the numbers the
+// Runtime echo of the v26 figures, so the test log names the numbers the
 // brief and PROTOCOL.md quote. The static_asserts in ProtocolDocPins.h are the
 // gate; these make the result readable.
 void TestLayoutPins()
 {
     using nxt::ipc::Snapshot;
-    CheckEq("kProtocolVersion", nxt::ipc::kProtocolVersion, 25);
+    CheckEq("kProtocolVersion", nxt::ipc::kProtocolVersion, 26);
     CheckEq("sizeof(Snapshot)", sizeof(Snapshot), 469192);
     CheckEq("offsetof(openIfaces)", offsetof(Snapshot, openIfaces), 377744);
     CheckEq("offsetof(openIfaceFlags)", offsetof(Snapshot, openIfaceFlags), 378768);
@@ -97,6 +99,159 @@ void TestLayoutPins()
     CheckEq("offsetof(LocalPlayer, serverTileX)", offsetof(nxt::ipc::LocalPlayer, serverTileX), 560);
     CheckEq("offsetof(LocalPlayer, serverTileY)", offsetof(nxt::ipc::LocalPlayer, serverTileY), 562);
     CheckEq("offsetof(LocalPlayer, serverPlane)", offsetof(nxt::ipc::LocalPlayer, serverPlane), 564);
+    // v26 follow target: orientation and followingIndex swap places, no size moves.
+    CheckEq("offsetof(NpcEntry, orientation)", offsetof(nxt::ipc::NpcEntry, orientation), 14);
+    CheckEq("offsetof(NpcEntry, followingIndex)", offsetof(nxt::ipc::NpcEntry, followingIndex), 36);
+    CheckEq("offsetof(PlayerEntry, orientation)", offsetof(nxt::ipc::PlayerEntry, orientation), 10);
+    CheckEq("offsetof(PlayerEntry, followingIndex)",
+            offsetof(nxt::ipc::PlayerEntry, followingIndex), 28);
+    CheckEq("offsetof(LocalPlayer, orientation)", offsetof(nxt::ipc::LocalPlayer, orientation), 14);
+    CheckEq("offsetof(LocalPlayer, followingIndex)",
+            offsetof(nxt::ipc::LocalPlayer, followingIndex), 32);
+    CheckEq("kFlagFollowingNpc", nxt::ipc::kFlagFollowingNpc, 0x04);
+    CheckEq("kFlagFollowingPlayer", nxt::ipc::kFlagFollowingPlayer, 0x08);
+}
+
+// --- v26 follow target ---------------------------------------------------------
+//
+// Rows are built as raw little-endian bytes at the offsets PROTOCOL.md prints,
+// then copied into the struct the debugger reads through (it maps the SHM as
+// nxt::ipc::Snapshot). The orientation and followingIndex byte patterns differ
+// in every byte, so a header that still had orientation at its v25 offset reads
+// half of followingIndex, and an i16 followingIndex reads 40000 as -25536.
+
+void PutU16(uint8_t *row, size_t off, uint16_t v)
+{
+    row[off]     = static_cast<uint8_t>(v);
+    row[off + 1] = static_cast<uint8_t>(v >> 8);
+}
+
+void PutI32(uint8_t *row, size_t off, int32_t v)
+{
+    const uint32_t u = static_cast<uint32_t>(v);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        row[off + i] = static_cast<uint8_t>(u >> (8 * i));
+    }
+}
+
+template <typename Row>
+Row RowFromBytes(size_t flagsOff, uint8_t flags, size_t orientOff, uint16_t orientation,
+                 size_t followOff, int32_t following)
+{
+    uint8_t raw[sizeof(Row)];
+    std::memset(raw, 0xA5, sizeof(raw));
+    raw[flagsOff] = flags;
+    PutU16(raw, orientOff, orientation);
+    PutI32(raw, followOff, following);
+    Row row;
+    std::memcpy(&row, raw, sizeof(row));
+    return row;
+}
+
+void CheckFollowText(const char *what, uint8_t flags, int32_t index, const char *want)
+{
+    char text[48];
+    nxtdbg::wire::FormatFollowing(text, sizeof(text), flags, index);
+    CheckStr(what, text, want);
+}
+
+void TestFollowingRowBytes()
+{
+    constexpr uint16_t kFacing = 0x1234;   // 4660, a valid facing
+    constexpr int32_t  kBigNpc = 40000;    // >= 0x8000: wrapped to -25536 as an i16
+    constexpr uint8_t  kNpc    = 0x04 | 0x01;  // following an NPC, and moving
+    constexpr uint8_t  kPlayer = 0x08;
+
+    const auto npc = RowFromBytes<nxt::ipc::NpcEntry>(13, kNpc, 14, kFacing, 36, kBigNpc);
+    CheckEq("npc row: orientation @14", npc.orientation, kFacing);
+    CheckEq("npc row: followingIndex i32 @36", npc.followingIndex, kBigNpc);
+    CheckFollowText("npc row: text", npc.flags, npc.followingIndex, "npc 40000");
+
+    // A player following an NPC: the player row needs an index past i16 too.
+    const auto ply = RowFromBytes<nxt::ipc::PlayerEntry>(9, kNpc, 10, kFacing, 28, 54321);
+    CheckEq("player row: orientation @10", ply.orientation, kFacing);
+    CheckEq("player row: followingIndex i32 @28", ply.followingIndex, 54321);
+    CheckFollowText("player row: text", ply.flags, ply.followingIndex, "npc 54321");
+
+    const auto pp = RowFromBytes<nxt::ipc::PlayerEntry>(9, kPlayer, 10, kFacing, 28, 325);
+    CheckEq("player->player row: followingIndex @28", pp.followingIndex, 325);
+    CheckFollowText("player->player row: text", pp.flags, pp.followingIndex, "player 325");
+
+    const auto self = RowFromBytes<nxt::ipc::LocalPlayer>(13, kNpc, 14, kFacing, 32, 65535);
+    CheckEq("self: orientation @14", self.orientation, kFacing);
+    CheckEq("self: followingIndex i32 @32 (65535, top NPC index)", self.followingIndex, 65535);
+    CheckFollowText("self: text", self.flags, self.followingIndex, "npc 65535");
+
+    const auto none = RowFromBytes<nxt::ipc::NpcEntry>(13, 0x01, 14, 0xFFFF, 36, -1);
+    CheckEq("none: orientation unknown @14", none.orientation, 0xFFFF);
+    CheckEq("none: followingIndex -1", none.followingIndex, -1);
+    CheckFollowText("none: text", none.flags, none.followingIndex, "(none)");
+}
+
+void CheckKind(const char *what, uint8_t flags, int32_t index, nxtdbg::wire::FollowingKind want)
+{
+    CheckEq(what, static_cast<long long>(nxtdbg::wire::DecodeFollowingKind(flags, index)),
+            static_cast<long long>(want));
+}
+
+// Bit 2 is NPC, bit 3 is player -- never the other way round -- and the other
+// flag bits play no part. Every combination that breaks the producer invariant
+// is Inconsistent, not a guess.
+void TestFollowingKind()
+{
+    using nxtdbg::wire::FollowingKind;
+    CheckKind("0x04 -> npc", 0x04, 325, FollowingKind::Npc);
+    CheckKind("0x08 -> player", 0x08, 325, FollowingKind::Player);
+    CheckKind("0x07 (moving, name trunc, npc) -> npc", 0x07, 7, FollowingKind::Npc);
+    CheckKind("0x0B (moving, name trunc, player) -> player", 0x0B, 7, FollowingKind::Player);
+    CheckKind("no bits, -1 -> none", 0x03, -1, FollowingKind::None);
+    CheckKind("npc bit, index 0 -> npc", 0x04, 0, FollowingKind::Npc);
+    CheckKind("both bits -> inconsistent", 0x0C, 5, FollowingKind::Inconsistent);
+    CheckKind("npc bit with -1 -> inconsistent", 0x04, -1, FollowingKind::Inconsistent);
+    CheckKind("index without a bit -> inconsistent", 0x00, 5, FollowingKind::Inconsistent);
+    CheckKind("player bit, -2 -> inconsistent", 0x08, -2, FollowingKind::Inconsistent);
+    CheckStr("kind name npc", nxtdbg::wire::FollowingKindName(FollowingKind::Npc), "npc");
+    CheckStr("kind name player", nxtdbg::wire::FollowingKindName(FollowingKind::Player), "player");
+    CheckFollowText("npc vs player 325: npc", 0x04, 325, "npc 325");
+    CheckFollowText("npc vs player 325: player", 0x08, 325, "player 325");
+    CheckFollowText("inconsistent text", 0x0C, 5, "BAD idx 5 flags 0x0C");
+}
+
+// The pipe's self block carries the same index and kind as the panel.
+void TestFollowingCtlJson()
+{
+    auto snap = std::make_unique<nxt::ipc::Snapshot>();
+    snap->gameState           = 30;
+    snap->ownIndex            = 12;
+    snap->self.serverIndex    = 12;
+    snap->self.flags          = nxt::ipc::kFlagFollowingNpc;
+    snap->self.followingIndex = 40000;
+    const std::string status = nxtdbg::ctl::ToJson(nxtdbg::ctl::StatusPlayerJson(*snap));
+    const std::string scene  = nxtdbg::ctl::ToJson(nxtdbg::ctl::SceneSelfJson(*snap));
+    const char *want = "\"following\":40000,\"following_type\":\"npc\"";
+    CheckEq("ctl status: following npc 40000", status.find(want) != std::string::npos, 1);
+    CheckEq("ctl scene: following npc 40000", scene.find(want) != std::string::npos, 1);
+
+    snap->self.flags          = nxt::ipc::kFlagFollowingPlayer;
+    snap->self.followingIndex = 325;
+    const std::string player = nxtdbg::ctl::ToJson(nxtdbg::ctl::StatusPlayerJson(*snap));
+    CheckEq("ctl status: following player 325",
+            player.find("\"following\":325,\"following_type\":\"player\"") != std::string::npos, 1);
+
+    snap->self.flags          = 0;
+    snap->self.followingIndex = -1;
+    const std::string none = nxtdbg::ctl::ToJson(nxtdbg::ctl::StatusPlayerJson(*snap));
+    CheckEq("ctl status: following none is null",
+            none.find("\"following\":-1,\"following_type\":null") != std::string::npos, 1);
+}
+
+// No dual-version reading: a v25 mapping is refused, as is anything but 26.
+void TestVersionRefusal()
+{
+    CheckEq("version 26 accepted", nxtdbg::attach::IsSupportedProtocolVersion(26), 1);
+    CheckEq("version 25 refused", nxtdbg::attach::IsSupportedProtocolVersion(25), 0);
+    CheckEq("version 27 refused", nxtdbg::attach::IsSupportedProtocolVersion(27), 0);
 }
 
 void CheckFlags(const char *name, uint8_t raw, int wantType, bool wantCs2, bool wantModal,
@@ -379,6 +534,10 @@ int main()
     TestValueToText();
     TestMsgPackJsonRange();
     TestLayoutPins();
+    TestFollowingRowBytes();
+    TestFollowingKind();
+    TestFollowingCtlJson();
+    TestVersionRefusal();
     TestCtlSelfGate();
     TestPlayerPanelState();
     TestDecodeFlags();

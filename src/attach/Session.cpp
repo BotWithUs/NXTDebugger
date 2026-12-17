@@ -97,7 +97,7 @@ bool Session::Open(DWORD pid)
         CloseHandle(m);
         return false;
     }
-    if (h->version != nxt::ipc::kProtocolVersion)
+    if (!IsSupportedProtocolVersion(h->version))
     {
         swprintf_s(lastErr_,
                    L"Protocol version mismatch: agent=%u debugger=%u (rebuild the side that's behind)",

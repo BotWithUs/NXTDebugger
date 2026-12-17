@@ -10,8 +10,16 @@ namespace nxtdbg::attach
 // Compile-time pin: a consumer-side build that drifted from the producer
 // fails to build instead of misreading bytes at runtime. Bumped together
 // with kProtocolVersion in NXTLibrary/src/ipc/SharedLayout.h.
-static_assert(nxt::ipc::kProtocolVersion == 25,
+static_assert(nxt::ipc::kProtocolVersion == 26,
               "Rebuild NXTDebugger against current NXTLibrary wire");
+
+// The one version this build decodes. No dual-version reading: field offsets
+// move between versions (v26 swapped orientation and followingIndex inside the
+// rows), so any other version is refused at attach.
+constexpr bool IsSupportedProtocolVersion(uint32_t version) noexcept
+{
+    return version == nxt::ipc::kProtocolVersion;
+}
 
 // RAII over Local\nxt_snapshot_<pid>. Move-only.
 class Session
