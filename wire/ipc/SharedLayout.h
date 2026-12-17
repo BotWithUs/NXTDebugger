@@ -216,8 +216,9 @@ inline constexpr uint32_t kProjectileCap = 256;
 // dimensions arrive on the wire as two raw u8s, modes 4/5/7 have never been
 // observed, and a grid that overflows this cap publishes ZERO chunks (with
 // truncated set) — so an undersized cap does not degrade, it leaves the whole
-// instance unresolvable. A silent no-op is the worst failure this feature can have, and 64 KB
-// per snapshot buffer is cheap insurance against shipping a v20 to fix it.
+// instance unresolvable. A silent no-op is the worst failure this feature can
+// have, and 64 KB per snapshot buffer is cheap insurance against shipping a
+// v20 to fix it.
 inline constexpr uint32_t kDynChunkCap = 16384;
 
 // Entity facing (v21), shared by NpcEntry, PlayerEntry and LocalPlayer.
@@ -577,7 +578,8 @@ struct DynamicRegion {
     // saturating at INT32_MAX. Written whenever the grid was read, including
     // when it exceeds the cap, so a cap overflow is diagnosable ("80x80 grid
     // needs 25600, cap 16384") instead of merely flagged. 0 when no grid was
-    // read (static scene, or a descriptor that did not read back as a grid).
+    // read (no scene, static scene, or a descriptor that did not read back
+    // as a grid).
     int32_t requiredChunks;  // 32
 };
 static_assert(sizeof(DynamicRegion)  == 36);

@@ -451,7 +451,7 @@ static map data can map an instance tile back to the tile it was copied from.
 | `maxMapX` | 16 | 4 | inclusive max loaded mapsquare X; `-1` if no scene |
 | `maxMapY` | 20 | 4 | `-1` if no scene |
 | `gridW` | 24 | 4 | descriptor width in **chunks**; 0 when static or when no grid was read |
-| `gridH` | 28 | 4 | |
+| `gridH` | 28 | 4 | descriptor height in **chunks**; 0 likewise |
 | `requiredChunks` | 32 | 4 | `4 * gridW * gridH`, saturating at `0x7FFFFFFF` — populated even past the cap, so an overflow is diagnosable; 0 when no grid was read |
 
 **`-1` = no scene resolved.** Whenever no scene world resolves — before a world
