@@ -214,9 +214,9 @@ inline constexpr uint32_t kProjectileCap = 256;
 // The only size class measured live is scene mode 6, which is a 32x32 chunk
 // grid and needs 4*32*32 = 4096 entries. The headroom is deliberate: the grid
 // dimensions arrive on the wire as two raw u8s, modes 4/5/7 have never been
-// observed, and a grid that overflows this cap publishes ZERO chunks — so an
-// undersized cap does not degrade, it makes the whole block read as a static
-// scene. A silent no-op is the worst failure this feature can have, and 64 KB
+// observed, and a grid that overflows this cap publishes ZERO chunks (with
+// truncated set) — so an undersized cap does not degrade, it leaves the whole
+// instance unresolvable. A silent no-op is the worst failure this feature can have, and 64 KB
 // per snapshot buffer is cheap insurance against shipping a v20 to fix it.
 inline constexpr uint32_t kDynChunkCap = 16384;
 
@@ -562,7 +562,8 @@ static_assert(offsetof(ProducerState, sceneVersion)     == 24);
 // unobserved size classes) — branch on isInstance, not on sceneMode.
 struct DynamicRegion {
     uint8_t isInstance;      // 0  1 when the scene is a dynamic region
-    uint8_t truncated;       // 1  1 when the grid exceeded kDynChunkCap
+    uint8_t truncated;       // 1  1 when the grid was unusable (two causes,
+                             //    see contract point 2 on Snapshot::dynChunks)
     uint8_t _pad0[2];        // 2
     int32_t sceneMode;       // 4  3 = static, 4..7 = dynamic size classes
     int32_t originMapX;      // 8  min loaded mapsquare X (grid index origin)
@@ -570,10 +571,13 @@ struct DynamicRegion {
     int32_t maxMapX;         // 16 inclusive max loaded mapsquare X
     int32_t maxMapY;         // 20
     int32_t gridW;           // 24 descriptor width in chunks; 0 when static
-    int32_t gridH;           // 28 descriptor height in chunks
-    // 4 * gridW * gridH — the entry count the grid actually needed. Always
-    // written, including when it exceeds the cap, so a truncation is
-    // diagnosable ("40x40 grid, cap 64x64") instead of merely flagged.
+                             //    or when no grid was read
+    int32_t gridH;           // 28 descriptor height in chunks; ditto
+    // 4 * gridW * gridH — the entry count the grid actually needed,
+    // saturating at INT32_MAX. Written whenever the grid was read, including
+    // when it exceeds the cap, so a cap overflow is diagnosable ("80x80 grid
+    // needs 25600, cap 16384") instead of merely flagged. 0 when no grid was
+    // read (static scene, or a descriptor that did not read back as a grid).
     int32_t requiredChunks;  // 32
 };
 static_assert(sizeof(DynamicRegion)  == 36);
@@ -736,8 +740,14 @@ struct Snapshot {
     //  1. In a static scene the producer publishes dynChunkCount == 0 and
     //     leaves these bytes STALE — it deliberately does not memset 64 KB per
     //     tick for nothing. Never read past dynChunkCount.
-    //  2. When truncated is set, dynChunkCount is 0 but gridW/gridH stay
-    //     populated, so a consumer can report the size it would have needed.
+    //  2. When truncated is set, dynChunkCount is 0 (a partly filled
+    //     plane-major array cannot be indexed). It has two causes:
+    //       - cap overflow (need > kDynChunkCap; exactly kDynChunkCap fits):
+    //         gridW/gridH are populated and requiredChunks > kDynChunkCap, so
+    //         a consumer can report the size it would have needed;
+    //       - the descriptor did not read back as a grid: gridW, gridH and
+    //         requiredChunks are all 0.
+    //     requiredChunks == 0 tells them apart.
     //
     // The preceding gameCycle lands the running offset at 0 mod 8, and
     // DynamicRegion(36) + dynChunkCount(4) + kDynChunkCap*4 keeps it there, so
