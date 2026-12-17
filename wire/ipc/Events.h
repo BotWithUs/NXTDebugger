@@ -207,15 +207,32 @@ static_assert(sizeof(SpotAnimBody) <= kEventBodyMax);
 // because Java's KeyInputEvent constructor takes individual booleans —
 // keeping the wire shape and the consumer API aligned removes a translation
 // step in the bridge that converts EventSlot bytes into the Java event.
+//
+// One key-down as the game's input dispatcher received it. Key-up is NOT
+// reported here and never will be as a flags bit: an older consumer ignores
+// byte 7 and would read a release as a press. A release gets its own type.
 struct KeyInputBody {
-    uint32_t key;              // Win32 VK_* code
-    uint8_t  isAlt;
+    uint32_t key;              // Windows VK as the game received it; generic
+                               // VK_SHIFT/VK_CONTROL/VK_MENU, not left/right
+    uint8_t  isAlt;            // modifiers held, including this key itself
     uint8_t  isCtrl;
     uint8_t  isShift;
-    uint8_t  _pad;
+    uint8_t  flags;            // kKeyFlag* bits; was padding (always 0) before
 };
 static_assert(sizeof(KeyInputBody) <= kEventBodyMax);
+static_assert(sizeof(KeyInputBody) == 8, "KeyInputBody size");
 static_assert(offsetof(KeyInputBody, isAlt) == 4, "KeyInputBody isAlt offset");
+static_assert(offsetof(KeyInputBody, flags) == 7, "KeyInputBody flags offset");
+
+// KeyInputBody::flags bits.
+inline constexpr uint8_t kKeyFlagSynthetic        = 1;  // posted by the agent's own send_key
+inline constexpr uint8_t kKeyFlagTextInputFocused = 2;  // a scripted text input (chat line,
+                                                        // prompts, bug report) or a native
+                                                        // input/list focus owned the keyboard
+inline constexpr uint8_t kKeyFlagRepeat           = 4;  // autorepeat of a key already held.
+                                                        // Not set while the developer console
+                                                        // is open (it consumes the key); normal
+                                                        // play is unaffected
 
 // break_started only. break_ended carries no body (slot.bodyLen == 0); the
 // EventSlot::type discriminator alone signals the transition.
