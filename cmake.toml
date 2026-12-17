@@ -41,7 +41,8 @@ set(WIRE_FILES
     ipc/Events.h
     ipc/WireCategory.h
     rpc/MsgPack.h
-    rpc/MsgPack.cpp)
+    rpc/MsgPack.cpp
+    rpc/Methods.inc)
 # Overridable: point it elsewhere (or at a non-existent path to skip the check)
 # when the sibling checkout is on a different protocol than the agent you run.
 set(NXTLIB_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../NXTLibrary/src CACHE PATH
@@ -84,11 +85,10 @@ endif()
 # is worse than having no check, because green reads as "verified".
 #
 # check_protocol_doc.ps1 closes the names half: event discriminators, event body
-# structs and the RPC method catalog, compared in both directions. It needs no
-# producer checkout for the event halves (both sides are in wire/) and skips the
-# method half when none is present, exactly as the hash check does.
-# It reads the same producer the hash check does (NXTLIB_SRC), so pointing that
-# at another checkout moves both checks together.
+# structs and the RPC method catalog, compared in both directions. Every half
+# reads only wire/ -- the method names come from wire/rpc/Methods.inc -- so it
+# runs in full in a public clone with no producer checkout. Whether wire/ itself
+# matches a producer is the hash check's job above.
 #
 # The offsets half is the compiler's: src/wire/ProtocolDocPins.h pins every
 # absolute figure the document prints to a real offsetof.
@@ -111,7 +111,6 @@ endif()
 execute_process(
     COMMAND ${NXTDBG_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
             -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_protocol_doc.ps1
-            -NxtLibraryRoot ${NXTLIB_SRC}/..
     RESULT_VARIABLE _doc_result
     OUTPUT_VARIABLE _doc_output
     ERROR_VARIABLE  _doc_output)
@@ -119,7 +118,10 @@ if(NOT _doc_result EQUAL 0)
     message(FATAL_ERROR
         "wire/PROTOCOL.md has drifted from the wire surface:\\n${_doc_output}")
 endif()
-message(STATUS "NXTDebugger: wire/PROTOCOL.md matches the wire surface")
+# Echo the script's own per-check lines, so the log shows which comparisons ran
+# and how many names each one saw, not only that the gate passed.
+string(STRIP "${_doc_output}" _doc_output)
+message(STATUS "NXTDebugger: wire/PROTOCOL.md check --\n${_doc_output}")
 
 # Debug Draw panel cap drift check.
 #
@@ -130,9 +132,9 @@ message(STATUS "NXTDebugger: wire/PROTOCOL.md matches the wire surface")
 # deliberately not in wire/ (not in SHM, does not move kProtocolVersion, and
 # overlay/DrawTypes.h carries game internals that must not be published).
 #
-# Same conditional shape as the two above: the script self-skips when no
-# producer checkout sits beside us, so a public clone still configures. Like
-# the doc check, it reads the producer NXTLIB_SRC names, not a fixed sibling.
+# Same conditional shape as the hash check: the script self-skips when no
+# producer checkout sits beside us, so a public clone still configures. It
+# reads the producer NXTLIB_SRC names, not a fixed sibling.
 #
 # The success path echoes the script's OWN last line rather than a fixed
 # string. A fixed "caps match the producer" would print identically whether 11

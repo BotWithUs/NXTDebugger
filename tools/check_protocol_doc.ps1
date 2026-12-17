@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     PROTOCOL.md is the normative, language-agnostic description of this wire --
-    what a third-party consumer binds against. Unlike the five files in wire/,
+    what a third-party consumer binds against. Unlike the vendored files in wire/,
     it has no producer-side original to hash against: it is hand-maintained
     here, so the configure-time hash check in cmake.toml cannot see it drift.
     It duly did, twice, while that check stayed green.
@@ -13,14 +13,16 @@
 
       1. Event discriminators  -- wire/ipc/Events.h  vs PROTOCOL.md section 3.3
       2. Event body structs    -- wire/ipc/Events.h  vs PROTOCOL.md section 3.4
-      3. RPC method names      -- the producer's g_methods[] vs PROTOCOL.md section 4.4
+      3. RPC method names      -- wire/rpc/Methods.inc vs PROTOCOL.md section 4.4
       4. Retired methods       -- names section 4.4 calls removed must NOT be registered
 
-    Checks 1, 2 and 4 read only files in this repository, so they run in a
-    public clone. Check 3 needs the producer's src/rpc/Handlers.cpp, which is
-    private and deliberately NOT copied into wire/ (it carries game internals);
-    it is skipped when no producer checkout sits beside us, exactly as the
-    cmake.toml hash check is.
+    Every check reads only files in this repository, so all four run in a
+    public clone. wire/rpc/Methods.inc is the producer's generated list of
+    registered method names (names only, nothing else from the producer),
+    vendored like the rest of wire/ and held to the producer by the cmake.toml
+    hash check whenever a producer checkout is present. Its NXT_RPC_METHOD_DEBUG
+    rows (Debug-build-only methods) count as registered: section 4.4 documents
+    them too.
 
     A set difference in either direction is a failure. "Documented but no longer
     registered" is as wrong as "registered but undocumented": the first sends a
@@ -32,18 +34,11 @@
     stopped being one. Absolute offsets are covered separately and by the
     compiler -- see src/wire/ProtocolDocPins.h.
 
-.PARAMETER NxtLibraryRoot
-    Path to the NXTLibrary checkout. Defaults to ../NXTLibrary relative to the
-    repository root. Same default as tools/sync_wire.ps1.
-
 .EXAMPLE
     .\tools\check_protocol_doc.ps1
-    .\tools\check_protocol_doc.ps1 -NxtLibraryRoot D:\src\NXTLibrary
 #>
 [CmdletBinding()]
-param(
-    [string] $NxtLibraryRoot
-)
+param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -51,14 +46,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $docPath  = Join-Path $repoRoot 'wire\PROTOCOL.md'
 $eventsH  = Join-Path $repoRoot 'wire\ipc\Events.h'
+$methodsInc = Join-Path $repoRoot 'wire\rpc\Methods.inc'
 
-if (-not $NxtLibraryRoot)
-{
-    $NxtLibraryRoot = Join-Path (Split-Path -Parent $repoRoot) 'NXTLibrary'
-}
-$handlersPath = Join-Path $NxtLibraryRoot 'src\rpc\Handlers.cpp'
-
-foreach ($required in @($docPath, $eventsH))
+foreach ($required in @($docPath, $eventsH, $methodsInc))
 {
     if (-not (Test-Path -LiteralPath $required))
     {
@@ -187,7 +177,7 @@ Compare-Sets -What 'event body structs' `
              -Producer $producerBodies -ProducerLabel 'wire/ipc/Events.h' `
              -Doc $docBodies -DocLabel 'PROTOCOL.md section 3.4' -MinExpected 12
 
-# --- 3 + 4. RPC method names: producer g_methods[] vs section 4.4 ------------------
+# --- 3 + 4. RPC method names: wire/rpc/Methods.inc vs section 4.4 -----------------
 #
 # Only table rows are read, never the surrounding prose: section 4.4's narrative names
 # retired methods in backticks on purpose, and they must not be mistaken for
@@ -208,40 +198,43 @@ $retiredMethods = @(
     'find_path', 'find_world_path', 'region_cache_info', 'region_cache_clear'
 )
 
-if (Test-Path -LiteralPath $handlersPath)
+# Every line of Methods.inc is a comment, blank, or exactly one row. Anything
+# else means the file's format moved under this parser, which must fail rather
+# than quietly drop names.
+$producerMethods = @()
+$unrecognised    = @()
+foreach ($line in (Get-Content -LiteralPath $methodsInc))
 {
-    $handlersText = Get-Content -LiteralPath $handlersPath -Raw
-    $methodBlock  = [regex]::Match($handlersText, '(?s)const\s+Method\s+g_methods\[\]\s*=\s*\{(.+?)\n\};')
-    if (-not $methodBlock.Success)
+    $row = [regex]::Match($line, '^NXT_RPC_METHOD(?:_DEBUG)?\("([^"]+)"\)\s*$')
+    if ($row.Success)
     {
-        Write-Error "Could not locate 'const Method g_methods[]' in $handlersPath"
+        $producerMethods += $row.Groups[1].Value
     }
-    $producerMethods = @(
-        [regex]::Matches($methodBlock.Groups[1].Value, '(?m)^\s*\{\s*"([^"]+)"') |
-            ForEach-Object { $_.Groups[1].Value }
-    )
+    elseif ($line.Trim() -ne '' -and -not $line.StartsWith('//'))
+    {
+        $unrecognised += $line
+    }
+}
+if ($unrecognised.Count -gt 0)
+{
+    $failures += "wire/rpc/Methods.inc: unrecognised line(s):`n      $($unrecognised -join "`n      ")"
+}
 
-    Compare-Sets -What 'RPC methods' `
-                 -Producer $producerMethods -ProducerLabel 'NXTLibrary g_methods[]' `
-                 -Doc $docMethods -DocLabel 'PROTOCOL.md section 4.4' -MinExpected 40
+Compare-Sets -What 'RPC methods' `
+             -Producer $producerMethods -ProducerLabel 'wire/rpc/Methods.inc' `
+             -Doc $docMethods -DocLabel 'PROTOCOL.md section 4.4' -MinExpected 40
 
-    $resurrected = @($retiredMethods | Where-Object { $producerMethods -contains $_ } | Sort-Object)
-    if ($resurrected.Count -gt 0)
-    {
-        $failures += "retired methods: section 4.4 documents these as removed, but they are registered again:`n      $($resurrected -join "`n      ")"
-    }
-    else
-    {
-        Write-Host "  ok      retired methods still absent ($($retiredMethods.Count) names)"
-    }
+$resurrected = @($retiredMethods | Where-Object { $producerMethods -contains $_ } | Sort-Object)
+if ($resurrected.Count -gt 0)
+{
+    $failures += "retired methods: section 4.4 documents these as removed, but they are registered again:`n      $($resurrected -join "`n      ")"
 }
 else
 {
-    Write-Host "  skip    RPC methods -- no producer checkout at $handlersPath"
+    Write-Host "  ok      retired methods still absent ($($retiredMethods.Count) names)"
 }
 
-# A retired method must also stay out of the catalog table, which needs no
-# producer checkout to verify.
+# A retired method must also stay out of the catalog table.
 $retiredInDoc = @($retiredMethods | Where-Object { $docMethods -contains $_ } | Sort-Object)
 if ($retiredInDoc.Count -gt 0)
 {
