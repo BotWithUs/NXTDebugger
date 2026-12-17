@@ -778,11 +778,9 @@ is refused (event 41) and nothing else happens. It is a game logout only.
 
 `rpc.agent_health` takes no params, answers in every login state, and returns
 `{v, ok, armed, refused, attempted, base, records}`. `ok` is true when the
-agent's integration with the client is fully active; `armed`, `refused` and
-`attempted` count its install steps, `base` is the client module's load address,
-and `records` is a list of positional per-step tuples whose layout is versioned
-by `v` (currently 1). It is a health check for tooling: test `ok`, and treat
-`records` as opaque.
+agent is fully active in the client. The other fields are diagnostic counters
+and values; `records` is a list whose layout is versioned by `v` (currently 1).
+It is a health check for tooling: test `ok`, and treat everything else as opaque.
 
 `perf_stats {reset?: bool}` reports the agent's own cost per game tick:
 `{v, qpc_hz, ticks, record_ns, records_per_tick, overhead_us_per_tick, skip_mask,
@@ -790,7 +788,8 @@ skipped, reset_requested, drain, sections: [{name, skippable, runs, last_us,
 max_us, p50_us, p99_us, mean_us, per_tick_us}], ...}`. `ticks` counts logic
 ticks (about 50 a second, not rendered frames); rank sections by `per_tick_us`.
 `reset` zeroes the counters at the next tick and the reply carries the data from
-before the reset. Sub-maps beyond those listed are diagnostic and may change.
+before the reset; a non-bool `reset` fails with `perf_stats: "reset" must be a
+bool`. Sub-maps beyond those listed are diagnostic and may change.
 `perf_disable {section}` and `perf_enable {section?}` both return
 `{skip_mask, skipped: [name]}`. They are a **measurement aid only**: disable skips
 one `skippable` section from the next tick, and enable with no section clears
@@ -801,7 +800,9 @@ All three answer in any login state.
 
 The four **client reads** run on the game thread and only read state the client
 already holds. Shared errors: `game_thread_timeout`, `not_available` (the client
-structure does not exist yet), `<method>: bad_param <name>`.
+structure does not exist yet), and a bad parameter: `get_ge_offers: bad_param
+market` and `world_to_screen: bad_param points` name it, while `get_world_list`
+and `get_target_mode`, which take no params, answer a bare `<method>: bad_param`.
 
 - `get_ge_offers {market?: 0|1}` → `{market, offers: [{slot, stage, stageName,
   type, typeName, itemId, itemCount, soldCount, price, goldFromSale}]}`, always
@@ -813,11 +814,13 @@ structure does not exist yet), `<method>: bad_param <name>`.
   activity, locationId, locationName, population, ping}]}`. Empty (`count` 0)
   until the client has fetched the list, which a login through the lobby does.
   `truncated` is set past 512 rows. `flags` is the raw bitfield; `0x1` is
-  members. `ping` is unverified and has read 0.
+  members. `ping` is unverified and has read 0. Also fails with
+  `corrupt_world_list` or `out_of_memory`.
 - `get_target_mode` → `{active, isItem, objId, source: {iface, comp, sub} | nil,
   verb, name, targetMask}`. `active` is true while an item is selected with "Use"
   or a spell or ability is armed; `objId` is -1 for a spell or ability. When
-  `active` is false the rest is `{false, -1, nil, "", "", 0}`.
+  `active` is false the reply is `{active: false, isItem: false, objId: -1,
+  source: nil, verb: "", name: "", targetMask: 0}`.
 - `world_to_screen {points: [{x, y, plane?}]}` (1..64 points) →
   `{viewport: {x, y, width, height} | nil, points: [{result, onScreen, x, y}]}`,
   in window client pixels. `result` is `ok`, `off_viewport` (x/y still given),
@@ -830,14 +833,17 @@ structure does not exist yet), `<method>: bad_param <name>`.
 os_focus}`. `real`, the default, leaves the client seeing the OS's own keyboard
 focus, so `send_key` refuses with `not_focused` while the client is in the
 background. `agent` lets a background client accept `send_key` without changing
-the OS foreground window or focus; a real, non-null focus is never overridden.
+the OS foreground window or focus; when the client already has the OS keyboard
+focus, `agent` changes nothing.
 While `agent` is armed a background client runs at its foreground frame-rate
 setting. `real_focus_on_view` says whether the OS really focuses the client's
 view, and `os_foreground` / `os_focus` are the OS's foreground and focus windows
-as numbers, so a caller can confirm that nothing outside the client moved.
-Switching back to `real` waits for any `send_key` hold still in flight; if that
-cannot be confirmed in time the call fails with `set_focus_mode: swap_failed`.
-Read `get_focus_mode` for the resulting mode and retry.
+as numbers, so a caller can check that the OS focus did not change. Switching
+back to `real` waits for any `send_key` hold still in flight. Errors:
+`set_focus_mode: bad_param mode` (missing, not a string, or neither `real` nor
+`agent`), `set_focus_mode: not_available` (`agent` requested while `available`
+is false) and `set_focus_mode: swap_failed` (the switch could not be confirmed
+in time; read `get_focus_mode` for the resulting mode and retry).
 
 `get_component_ops {iface, comp, sub?}` → `{mask, ops: [{op, name, transmits}]}`:
 the right-click ops of one component as the client would list them now, so they
@@ -1728,8 +1734,8 @@ can change without notice.
 - `_debug.unload` → `{unloading: true}`. Unloads the agent cleanly; the reply is
   written before teardown.
 - `_debug.hook_refusal_probe {reason}` → `{reason, recorded, site}`. Self-test
-  that a refused install step shows up in `rpc.agent_health`; it touches only
-  memory the agent allocates for the test.
+  of the refusal records in `rpc.agent_health`; it has no lasting effect on the
+  client.
 - `_debug.perf_stall {us}` → `{us}`. Adds a fixed per-tick delay (0 = off,
   capped at 20000) as a positive control for frame-time measurement.
 - `_debug.loc_latency {armed?}` → `{armed, pending, changes, matched, dropped,
@@ -1739,8 +1745,8 @@ can change without notice.
 - `_debug.packet_order {since?, direction?, entries?}` → a map of ordering
   counters plus up to `entries` raw entries. Test diagnostic for action
   dispatch order.
-- `_debug.escort_fault {fault}` → `{accepted}`. Forces an action-dispatch
-  failure (`none` clears it) so a test can show the action is not sent.
+- `_debug.escort_fault {fault}` → `{accepted}`. Test switch that forces every
+  action dispatch to fail until `none` clears it.
 - `_debug.focus_echo {arm?}` → `{armed}`. Test switch for focus reporting.
 - `_debug.click_plan {action_id, param1, param2, param3}` → `{shape, ...}`.
   Read-only: how the agent would click for that action now.
