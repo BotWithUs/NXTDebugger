@@ -34,7 +34,7 @@ reads as verified. Two checks run automatically:
 
 1. **`tools/check_protocol_doc.ps1`** (configure time) compares RPC method
    names, event discriminators and event body structs between `PROTOCOL.md`
-   and the headers as **bidirectional set equality** — documented-but-absent
+   and `wire/` (`rpc/Methods.inc`, `ipc/Events.h`) as **bidirectional set equality** — documented-but-absent
    fails just as loudly as present-but-undocumented. Every comparison refuses
    to pass on a suspiciously small parse, so a regex that silently matches
    nothing fails instead of vacuously passing.
