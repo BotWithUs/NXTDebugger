@@ -1133,7 +1133,11 @@ surprises:
   connection drew.** A client that dies mid-script leaves nothing on screen.
 - **TTL is mandatory.** Omitting `ttl_ms` gives you 3000 ms. `ttl_ms: 0` means
   "until replaced, cleared, or my connection closes" — it is not a way to draw
-  something permanent from outside a live session.
+  something permanent from outside a live session. `debug_draw_list` reports
+  such a command as **`ttl_ms: -1`** (no expiry); any other command reports its
+  remaining lifetime in ms, floored at `0`, so a listed `0` means "expiring
+  now", never "no expiry". A negative `ttl_ms` on a set is read as "omitted"
+  and gets the 3000 ms default.
 
 | Method | Params | Returns |
 |---|---|---|
@@ -1156,6 +1160,17 @@ and `ellipse` take `x, y, w, h` (one command with a `filled` flag, not two
 commands); `text` takes `x, y` and a UTF-8 `text`; `poly` takes a flat
 `points: [x, y, x, y, …]` of 2–32 pairs; `component` takes `iface, comp` and no
 geometry at all.
+
+**`width` and `height` are accepted as aliases of `w` and `h`.** The one
+parameter parser behind `debug_draw_set`, each `debug_draw_set_batch` item and
+all four `highlight_*` calls maps both spellings onto the same field, so they
+are indistinguishable afterwards: `highlight_tile` refuses `width` exactly as it
+refuses `w`. A call that sends both spellings gets no error — whichever comes
+later in the params map wins. `debug_draw_probe_pixels` has its own parser and
+does **not** take the aliases; it skips `width`/`height` as unknown keys, so
+`{x, y, width, height, color}` there leaves `w` and `h` at their default of 0
+and is refused with `debug_draw_probe_pixels: w and h must be 1..4096`.
+
 **Two further kinds exist and are deliberately not spellable as `kind`.**
 `entity` and `tile` appear in `debug_draw_list` output, but `debug_draw_set`
 rejects them with the ordinary `unknown kind` error. They carry semantics no
@@ -1164,6 +1179,16 @@ footprint sits on - so they are reached only through `highlight_entity`,
 `highlight_tile` and `highlight_area`, where every parameter is named for what
 it means and a wrong one is reported by name. Spelling them here would accept
 `{kind: "entity", x: 3, y: 4}` and draw something nobody asked for.
+
+**There is no `area` kind: `highlight_area` stores a `tile` command**, so an
+area lists as `kind: "tile"`, exactly like a `highlight_tile`. Both report
+`geom` as `[x, y, w, h]` in sub-tiles (256 per tile): the minimum corner
+(tile × 256) and the extent. A `highlight_tile` always has `w = h = 256`; an area has
+`w = 256 * <w tiles>` and `h = 256 * <h tiles>`. So `geom` tells an area apart
+only when it is larger than 1x1 — a 1x1 area and a tile on the same tile list
+identically. The only other difference is the auto key (`tile:…` versus
+`area:…`, see "Auto keys" below), and that exists only when the caller omitted
+`key`. A caller who needs to tell them apart reliably should choose its own key.
 
 `highlight_component` generates a key when you omit one, formatted
 **`comp:<iface>:<comp>`** — for example `comp:1473:5`. Decimal, no padding. That
@@ -1400,6 +1425,18 @@ that is currently resolved; anything else returns
 rather than a silent `0 of 0` that reads like a renderer fault. A Component's
 rect is deliberately not addressable this way: it is in interface layout space,
 not surface pixels, and the two are not distinguishable once returned.
+
+**Both forms bound the probed region to 1..4096 pixels per side.** With
+coordinates, `w` or `h` outside that range is refused with
+`debug_draw_probe_pixels: w and h must be 1..4096`; `x` and `y` are not
+bounded, and `inset` is ignored. With a key, the same bound is applied to the
+resolved rect after `inset` is taken off each side, and a rect that fails it is
+refused with `the resolved rect is too small for that inset`. That message is
+also what a resolved rect wider or taller than 4096 returns, so read it as
+"outside 1..4096 after inset", not only "too small". With a key, a negative
+`inset` is refused with `debug_draw_probe_pixels: inset must be >= 0`; with
+coordinates it is parsed but never checked or applied, so a negative one is
+accepted and has no effect.
 
 **Every reply carries `region`** - the `[x, y, w, h]` actually sampled.
 Redundant when you passed coordinates, and the whole point when you passed a
