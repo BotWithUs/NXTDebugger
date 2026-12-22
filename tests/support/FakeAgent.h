@@ -8,7 +8,6 @@
 #include <Windows.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <map>
@@ -69,12 +68,6 @@ public:
         stopEvent.Reset();
     }
 
-    // After the client disconnected: true once a new one can connect.
-    bool WaitUntilListening()
-    {
-        return WaitFor([this] { return isListening.load(); });
-    }
-
     void Refuse(const std::string &method, const std::string &error)
     {
         std::lock_guard lock(mutex);
@@ -110,10 +103,8 @@ private:
         {
             return false;
         }
-        isListening = true;
         DWORD          unused = 0;
         const IoResult result = FinishIo(pipe.Get(), ov, stopEvent.Get(), kIdleLimitMs, unused);
-        isListening = false;
         return result == IoResult::Ok;
     }
 
@@ -210,7 +201,6 @@ private:
 
     OwnedHandle                        stopEvent;
     OwnedHandle                        pipe;
-    std::atomic<bool>                  isListening{false};
     std::mutex                         mutex;
     std::map<std::string, std::string> refusals;
     std::vector<AgentCall>             calls;

@@ -201,7 +201,7 @@ void TestDetachClears()
     CheckEq("detach: draws kept while attached", TotalSentDraws(h.a.layers), 2);
 
     h.a.session.Close();
-    nxtdbg::overlay::ReleaseLayersOnDetach(h.a);
+    h.Frame();
     const std::vector<AgentCall> calls = h.agent.TakeCalls();
     CheckEq("detach: one call", static_cast<long long>(calls.size()), 1);
     CheckStr("detach: clears exactly the sent keys", ClearedKeys(calls),
@@ -312,8 +312,7 @@ void TestReconnectStartsClean()
 
     h.agent.AcceptAll();
     h.agent.TakeCalls();
-    CheckTrue("reconnect: agent listening again", h.agent.WaitUntilListening());
-    h.Frame();
+    CheckTrue("reconnect: connected again", h.FrameUntilConnected());
     CheckEq("reconnect: layer sent again, as a batch", Sends(h.agent.TakeCalls()), 1);
     CheckTrue("reconnect: batch mode detected", h.a.layers.agentMode == AgentEntityMode::Batch);
 }

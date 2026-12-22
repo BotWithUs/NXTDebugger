@@ -420,6 +420,7 @@ command = "$<TARGET_FILE:nxt_debugger_pipe_tests>"
 [target.nxt_debugger_test_core]
 type = "static"
 sources = [
+    "src/app/AgentFrame.cpp",
     "src/app/EntityName.cpp",
     "src/attach/ProcessList.cpp",
     "src/attach/Session.cpp",

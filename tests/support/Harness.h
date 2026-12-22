@@ -2,6 +2,7 @@
 #include "Check.h"
 #include "FakeAgent.h"
 
+#include "app/AgentFrame.h"
 #include "app/App.h"
 #include "ipc/SharedLayout.h"
 #include "overlay/LayerSync.h"
@@ -97,53 +98,34 @@ struct Harness
     FakeAgent       agent;
     nxtdbg::app::App a;   // last: its pipes close before the agent stops
 
-    // Attached and connected, with refresh timers far too long to come due on
-    // their own: a refresh happens only when a test asks for one.
+    // Attached and connected, nothing drawn yet. The refresh timers are far too
+    // long to come due on their own: a refresh happens only when a test asks.
     bool Setup()
     {
         a.layers.config.refreshMs     = 10000;
         a.layers.config.fastRefreshMs = 2000;
         section = PublishSection(*MakeSnapshot());
         const bool isUp = section.IsValid() && agent.Start()
-                       && a.session.Open(GetCurrentProcessId());
-        if (isUp)
+                       && a.session.Open(GetCurrentProcessId()) && ConnectWithLayersOff();
+        CheckTrue("  attached and connected", isUp);
+        return isUp;
+    }
+
+    // Frames until App::rpc is connected. As in the app, a connect that finds
+    // the pipe busy is tried again on the next frame.
+    bool FrameUntilConnected()
+    {
+        return WaitFor([this]
         {
-            FollowSession();
-        }
-        CheckTrue("  attached and connected", isUp && a.rpc.IsConnected());
-        return isUp && a.rpc.IsConnected();
+            Frame();
+            return a.rpc.IsConnected();
+        });
     }
 
     LayerSettings &Layer(LayerId id) { return a.layers.config.layers[static_cast<int>(id)]; }
     LayerRuntime  &Sent(LayerId id) { return a.layers.runtime[static_cast<int>(id)]; }
 
-    // App.cpp's UpdateRpcConnection. App.cpp draws, so it is not linked here
-    // and the test owns the connection the same way.
-    void FollowSession()
-    {
-        const DWORD pid = a.session.IsOpen() ? a.session.Pid() : 0;
-        if (pid == a.rpcConnectedPid && (pid == 0 || a.rpc.IsConnected()))
-        {
-            return;
-        }
-        if (pid != a.rpcConnectedPid)
-        {
-            a.rpc.Disconnect();
-            a.rpcConnectedPid = pid;
-        }
-        if (pid != 0 && !a.rpc.IsConnected())
-        {
-            a.rpc.Connect(pid);
-        }
-    }
-
-    // The part of App::Update that concerns the layers, in its order.
-    void Frame()
-    {
-        nxtdbg::overlay::ReleaseLayersOnDetach(a);
-        FollowSession();
-        nxtdbg::overlay::UpdateLayers(a);
-    }
+    void Frame() { nxtdbg::app::UpdateAgentFrame(a); }
 
     // One frame in which exactly one of the two refresh groups is due.
     void RefreshFrame(bool isFast)
@@ -154,6 +136,21 @@ struct Harness
         a.layers.isRefreshForced     = !isFast;
         a.layers.isFastRefreshForced = isFast;
         Frame();
+    }
+
+private:
+    bool ConnectWithLayersOff()
+    {
+        const nxtdbg::overlay::LayerConfig wanted = a.layers.config;
+        for (LayerSettings &layer : a.layers.config.layers)
+        {
+            layer.isEnabled = false;
+        }
+        const bool isConnected = FrameUntilConnected();
+        a.layers.config              = wanted;
+        a.layers.isRefreshForced     = true;
+        a.layers.isFastRefreshForced = true;
+        return isConnected;
     }
 };
 
