@@ -62,6 +62,16 @@ int ClampCorruptIndex(int corruptIndex, int itemCount)
     return std::clamp(corruptIndex, 0, ClampBatchCount(itemCount) - 1);
 }
 
+void ApplyBatchCountLimits(BatchForm &ioForm)
+{
+    ioForm.itemCount = ClampBatchCount(ioForm.itemCount);
+}
+
+int EffectiveCorruptIndex(const BatchForm &form)
+{
+    return ClampCorruptIndex(form.corruptIndex, form.itemCount);
+}
+
 const char *TtlHint(int ttlMs)
 {
     if (ttlMs >= 0)

@@ -35,10 +35,26 @@ std::string BatchReplyToText(nxt::rpc::msgpack::Reader &r);
 // space, sub-tiles in world space.
 int64_t BatchOffsetX(bool isWorld, int index, int stridePx, int strideTiles);
 
-// Ctrl+click typing gets past a slider's limits, so both batch fields are
-// clamped after every edit rather than trusted.
+struct BatchForm
+{
+    int  itemCount    = 8;
+    int  stridePx     = 24;                 // screen space
+    int  strideTiles  = 1;                  // world space
+    bool isCorrupting = false;
+    int  corruptIndex = 4;                  // as chosen; may be past the end
+};
+
+// Ctrl+click typing gets past a slider's limits, so neither field is trusted.
 int ClampBatchCount(int itemCount);
 int ClampCorruptIndex(int corruptIndex, int itemCount);
+
+// Run after every edit of the item count. Leaves corruptIndex alone: a slider
+// applies each keystroke, so typing "20" passes through 2, and writing the clamp
+// back there would lose the chosen index for good.
+void ApplyBatchCountLimits(BatchForm &ioForm);
+
+// The item that is really corrupted: the chosen index, held inside the batch.
+int EffectiveCorruptIndex(const BatchForm &form);
 
 // What to tell the user about a ttl_ms that is about to be sent, or nullptr when
 // the value means what it says. EVERY negative reads as "omitted" on a set; -1

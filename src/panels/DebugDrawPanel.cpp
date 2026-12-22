@@ -375,15 +375,6 @@ struct ComposeForm
     StylingForm style;
 };
 
-struct BatchForm
-{
-    int  itemCount    = 8;
-    int  stridePx     = 24;                 // screen space
-    int  strideTiles  = 1;                  // world space
-    bool isCorrupting = false;
-    int  corruptIndex = 4;
-};
-
 struct HighlightForm
 {
     int   tab        = 0;                  // 0 comp, 1 entity, 2 tile, 3 area
@@ -456,6 +447,9 @@ struct DrawState
     // render on zero frames) and is cleared only by the next batch, a
     // connection change, or the user.
     bool        didBatchAbort  = false;
+
+    // The connection the "clear every connection" dialog was opened for.
+    uint32_t    confirmSerial  = 0;
 
     ComposeForm   compose;
     BatchForm     batch;
@@ -847,9 +841,10 @@ bool EncodeBatch(const ComposeForm &f, const BatchForm &b, std::vector<uint8_t> 
     w.WriteMapHeader(1);
     w.WriteCStr("items");
     w.WriteArrayHeader(static_cast<uint32_t>(b.itemCount));
+    const int corruptIndex = EffectiveCorruptIndex(b);
     for (int i = 0; i < b.itemCount; ++i)
     {
-        if (b.isCorrupting && i == b.corruptIndex)
+        if (b.isCorrupting && i == corruptIndex)
         {
             w.WriteInt(0);
             continue;
@@ -1518,6 +1513,14 @@ void DrawClearEveryoneConfirm(app::App &a, DrawState &st)
     {
         return;
     }
+    // The question was asked about one client. After a reconnect or a re-attach
+    // the answer would apply to another, so it is withdrawn, not carried over.
+    if (st.confirmSerial != a.rpc.ConnectionSerial())
+    {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
     ImGui::TextUnformatted("This removes what scripts and other tools have drawn, "
                            "not only this panel's commands.");
     ImGui::Spacing();
@@ -1555,6 +1558,7 @@ void DrawClearEveryone(app::App &a, DrawState &st)
     ImGui::PopStyleColor(2);
     if (isPressed)
     {
+        st.confirmSerial = a.rpc.ConnectionSerial();
         ImGui::OpenPopup(kClearEveryonePopup);
     }
     DrawClearEveryoneConfirm(a, st);
@@ -1837,10 +1841,7 @@ void DrawBatchTab(app::App &a, DrawState &st)
     theme::Subheading("Sends the Compose command N times, keys suffixed -0..N-1 "
                       "and each offset along x. At most 256 items per call.");
     ImGui::SliderInt("items", &b.itemCount, 1, kMaxBatchSend);
-    // Here rather than beside the "at index" slider: that one is not drawn while
-    // its header is collapsed, and the corruption still applies.
-    b.itemCount    = ClampBatchCount(b.itemCount);
-    b.corruptIndex = ClampCorruptIndex(b.corruptIndex, b.itemCount);
+    ApplyBatchCountLimits(b);
     if (b.itemCount > static_cast<int>(kMaxBatchItems))
     {
         Banner(theme::kWarn,
@@ -1862,14 +1863,25 @@ void DrawBatchTab(app::App &a, DrawState &st)
     if (ImGui::CollapsingHeader("Fault injection"))
     {
         ImGui::Checkbox("corrupt one item", &b.isCorrupting);
-        ImGui::SliderInt("at index", &b.corruptIndex, 0, b.itemCount - 1);
-        b.corruptIndex = ClampCorruptIndex(b.corruptIndex, b.itemCount);
+        int corruptIndex = EffectiveCorruptIndex(b);
+        if (ImGui::SliderInt("at index", &corruptIndex, 0, b.itemCount - 1))
+        {
+            b.corruptIndex = ClampCorruptIndex(corruptIndex, b.itemCount);
+        }
         Banner(theme::kTextDim,
                "Writes an integer where the handler expects a map. Every item "
                "BEFORE it is already applied; reading stops there, the call "
                "errors, and the tally it had accumulated dies with it. This is "
                "the one wire behaviour a consumer is most likely to get wrong, "
                "and nothing else in the tree reproduces it on demand.");
+    }
+    // Outside the header: the corruption still applies while it is collapsed.
+    if (b.isCorrupting)
+    {
+        char note[64];
+        std::snprintf(note, sizeof(note), "Item %d of 0..%d will be corrupted.",
+                      EffectiveCorruptIndex(b), b.itemCount - 1);
+        Banner(theme::kWarn, note);
     }
 
     ImGui::Spacing();
@@ -2159,12 +2171,12 @@ void DrawLimitsTab(app::App &, DrawState &)
     theme::AccentRule();
     theme::KeyLine("a key longer than 47 bytes", "error, not a store cap hit");
     theme::Subheading("The same goes for an out-of-range coordinate and a "
-                      "malformed command: they are rejected before the "
-                      "store is touched, so debug_draw_stats.dropped (store "
-                      "cap hits) does not move. Do not use it to detect them. In a batch, a bad "
-                      "key or coordinate does count in the reply's own dropped "
-                      "(items refused); a malformed item can abort the whole "
-                      "batch instead.");
+                      "malformed command: they are rejected before the store "
+                      "is touched, so debug_draw_stats.dropped (store cap hits) "
+                      "does not move. Do not use it to detect them. In a batch, "
+                      "a bad key or coordinate does count in the reply's own "
+                      "dropped (items refused); a malformed item aborts the "
+                      "call, but the items before it are already applied.");
     ImGui::EndChild();
 }
 

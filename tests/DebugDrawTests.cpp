@@ -82,6 +82,25 @@ void TestBatchClamps()
     CheckEq("index with a negative batch is 0", dd::ClampCorruptIndex(4, INT_MIN), 0);
 }
 
+int CorruptedAfterCount(dd::BatchForm &ioForm, int itemCount)
+{
+    ioForm.itemCount = itemCount;
+    dd::ApplyBatchCountLimits(ioForm);
+    return dd::EffectiveCorruptIndex(ioForm);
+}
+
+// Typing "20" over 8 passes through 2; the chosen index has to survive that.
+void TestCorruptIndexSurvivesCount()
+{
+    dd::BatchForm form;
+    form.corruptIndex = 4;
+    CheckEq("count 8 corrupts the chosen item", CorruptedAfterCount(form, 8), 4);
+    CheckEq("count 2 corrupts the last item", CorruptedAfterCount(form, 2), 1);
+    CheckEq("count 20 corrupts the chosen item again", CorruptedAfterCount(form, 20), 4);
+    CheckEq("count 0 is safe", CorruptedAfterCount(form, 0), 0);
+    CheckEq("  and sends one item", form.itemCount, 1);
+}
+
 void TestTtlHint()
 {
     CheckEq("ttl 0 has no hint", dd::TtlHint(0) != nullptr, 0);
@@ -207,6 +226,18 @@ void TestValueTextTruncated()
     const uint8_t inner[] = {0x93, 0x91, 0xC1, 0x01, 0x02};
     Reader n(inner, sizeof(inner));
     CheckStr("an inner failure ends the outer walk", ValueToText(n), "[[?]]");
+
+    const uint8_t cutInt[] = {0x93, 0xCF, 0x01, 0x02};
+    Reader i(cutInt, sizeof(cutInt));
+    CheckStr("a cut int ends the walk", ValueToText(i), "[?]");
+
+    const uint8_t cutFloat[] = {0x93, 0xCB, 0x01, 0x02};
+    Reader f(cutFloat, sizeof(cutFloat));
+    CheckStr("a cut float ends the walk", ValueToText(f), "[?]");
+
+    const uint8_t badKey[] = {0x93, 0x81, 0x05, 0x06, 0x07};   // {5: 6}: not a string key
+    Reader k(badKey, sizeof(badKey));
+    CheckStr("a bad key in a nested map ends the outer walk", ValueToText(k), "[{<bad key>}]");
 }
 
 }   // namespace
@@ -215,6 +246,7 @@ int main()
 {
     TestBatchOffset();
     TestBatchClamps();
+    TestCorruptIndexSurvivesCount();
     TestTtlHint();
     TestDroppedLabels();
     TestValueTextNormal();
