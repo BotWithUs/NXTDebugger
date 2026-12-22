@@ -70,8 +70,14 @@
         - RefreshList's budget of 4 pages, which is only enough while the store
           cap is no more than 4 list pages.
 
-      Comments are ignored, but code under a false #if is read as if it were
-      live.
+      What the producer really enforces, which would mean following its code:
+        - A second, stricter check beside the one that is read, such as an extra
+          "p.thickness > 32". Only the known range checks are found.
+        - A named constant that stays put while a different number is enforced
+          where the limit is applied. This holds for every limit compared by
+          name, the first 11 included.
+        - Code under a false #if, which is read as if it were live. Comments are
+          ignored.
 
 .PARAMETER NxtLibraryRoot
     Path to the NXTLibrary checkout. Defaults to ../NXTLibrary relative to the
@@ -102,10 +108,27 @@ if (-not (Test-Path -LiteralPath $panelPath))
     Write-Error "Required file not found: $panelPath"
 }
 
-# CMake passes "<NXTLIB_SRC>/..", and Windows resolves that to an existing
-# directory even when NXTLIB_SRC itself does not exist. Pointing NXTLIB_SRC at a
-# missing path is the documented way to skip, so test the part before the "..".
-$producerProbe = $NxtLibraryRoot -replace '(?<=[^\\/.])[\\/]+\.\.[\\/]*$', ''
+# Is there a checkout at all? CMake passes "<NXTLIB_SRC>/..", and Windows
+# resolves that to an existing directory even when NXTLIB_SRC does not exist, so
+# the path as given cannot answer that. "<checkout>/src/.." asks about
+# <checkout>: one that has lost its src is broken, not absent. Any other
+# "<path>/.." asks about <path>, because pointing NXTLIB_SRC at a missing path is
+# the documented way to skip.
+$producerProbe = $NxtLibraryRoot
+if ($NxtLibraryRoot -match '^(.*[^\\/.])[\\/]+\.\.[\\/]*$')
+{
+    $producerProbe = $Matches[1]
+    if ((Split-Path -Leaf $producerProbe) -eq 'src')
+    {
+        # Joining ".." would hit the same resolution, so cut the name off. A bare
+        # "src" leaves nothing, which means the current directory.
+        $producerProbe = $producerProbe -replace 'src$', ''
+        if (-not $producerProbe)
+        {
+            $producerProbe = '.'
+        }
+    }
+}
 if (-not (Test-Path -LiteralPath $producerProbe))
 {
     # SKIPPED, and it must not read as PASSED. The caller prints this line
@@ -125,14 +148,19 @@ $sourcePaths = [ordered]@{
     'Format.h'           = Join-Path $NxtLibraryRoot 'src\core\Format.h'
 }
 
-# The panel's non-UI half, once it exists. Keyed on the include rather than on
-# the file, so that losing the file cannot quietly drop its checks.
-$hasLogicFiles = [bool] (Select-String -LiteralPath $panelPath -Quiet `
-    -Pattern '^\s*#\s*include\s+"DebugDrawLogic\.h"')
+# The panel's non-UI half, once it exists. Any one sign of it makes both files
+# required: either file, or an include naming the header in whatever form. One
+# sign alone could change and quietly drop these checks.
+$logicHeader = Join-Path $repoRoot 'src\panels\DebugDrawLogic.h'
+$logicSource = Join-Path $repoRoot 'src\panels\DebugDrawLogic.cpp'
+$hasLogicFiles = (Test-Path -LiteralPath $logicHeader) -or
+    (Test-Path -LiteralPath $logicSource) -or
+    [bool] (Select-String -LiteralPath $panelPath -Quiet `
+        -Pattern '^\s*#\s*include\s*[<"][^>"]*\bDebugDrawLogic\.h\s*[>"]')
 if ($hasLogicFiles)
 {
-    $sourcePaths['DebugDrawLogic.h']   = Join-Path $repoRoot 'src\panels\DebugDrawLogic.h'
-    $sourcePaths['DebugDrawLogic.cpp'] = Join-Path $repoRoot 'src\panels\DebugDrawLogic.cpp'
+    $sourcePaths['DebugDrawLogic.h']   = $logicHeader
+    $sourcePaths['DebugDrawLogic.cpp'] = $logicSource
 }
 
 $missing = @($sourcePaths.Values | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
@@ -144,7 +172,7 @@ if ($missing.Count -gt 0)
     {
         Write-Host "  - $path" -ForegroundColor Red
     }
-    Write-Host "  A producer checkout is present, so this is not a skip. Were they moved?" -ForegroundColor Red
+    Write-Host "  There is a producer checkout, so this is not a skip. Were they moved?" -ForegroundColor Red
     exit 1
 }
 
