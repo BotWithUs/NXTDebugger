@@ -39,6 +39,8 @@ public:
     ~FakeAgent() { Stop(); }
 
     // One pipe instance, so nobody else can join once the test has connected.
+    // Another process that gets in first is dropped, and the test's own connect
+    // is retried until it is through.
     bool Start()
     {
         wchar_t name[64];
@@ -74,10 +76,18 @@ public:
         refusals[method] = error;
     }
 
+    // Every batch reply reports one item dropped, for `error`.
+    void DropOnePerBatch(const std::string &error)
+    {
+        std::lock_guard lock(mutex);
+        dropError = error;
+    }
+
     void AcceptAll()
     {
         std::lock_guard lock(mutex);
         refusals.clear();
+        dropError.clear();
     }
 
     // Every call since the last TakeCalls. A call is recorded before it is
@@ -108,11 +118,17 @@ private:
         return result == IoResult::Ok;
     }
 
+    bool IsOwnClient() const
+    {
+        ULONG pid = 0;
+        return GetNamedPipeClientProcessId(pipe.Get(), &pid) && pid == GetCurrentProcessId();
+    }
+
     void Serve()
     {
         while (Accept())
         {
-            while (ServeOne())
+            while (IsOwnClient() && ServeOne())
             {
             }
             DisconnectNamedPipe(pipe.Get());
@@ -169,9 +185,15 @@ private:
         if (call.method == "debug_draw_set_batch")
         {
             const JsonValue *items = call.params.Find("items");
-            const size_t     count = items != nullptr ? items->arrVal.size() : 0;
-            nxtdbg::ctl::Put(result, "count", nxtdbg::ctl::JInt(static_cast<int64_t>(count)));
-            nxtdbg::ctl::Put(result, "dropped", nxtdbg::ctl::JInt(0));
+            const int64_t    count = items != nullptr ? static_cast<int64_t>(items->arrVal.size())
+                                                      : 0;
+            const int64_t    drops = dropError.empty() ? 0 : 1;
+            nxtdbg::ctl::Put(result, "count", nxtdbg::ctl::JInt(count - drops));
+            nxtdbg::ctl::Put(result, "dropped", nxtdbg::ctl::JInt(drops));
+            if (drops != 0)
+            {
+                nxtdbg::ctl::Put(result, "error", nxtdbg::ctl::JStr(dropError));
+            }
         }
         calls.push_back(std::move(call));
         if (refusal != refusals.end())
@@ -203,6 +225,7 @@ private:
     OwnedHandle                        pipe;
     std::mutex                         mutex;
     std::map<std::string, std::string> refusals;
+    std::string                        dropError;
     std::vector<AgentCall>             calls;
     std::jthread                       server;   // last: joined before the rest goes
 };

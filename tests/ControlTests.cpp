@@ -55,14 +55,11 @@ struct ControlSession
 
     ~ControlSession() { nxtdbg::ctl::StopControl(h.a); }
 
-    bool Setup()
+    bool Setup() { return h.Setup() && Open(nxtdbg::ctl::LaunchOptions{}); }
+
+    bool Open(nxtdbg::ctl::LaunchOptions options)
     {
-        nxtdbg::ctl::LaunchOptions options;
         options.isCtlEnabled = true;
-        if (!h.Setup())
-        {
-            return false;
-        }
         nxtdbg::ctl::StartControl(h.a, options);
         const bool isOpen = client.Open(OwnPipeName());
         CheckTrue("  control pipe open", isOpen);
@@ -207,6 +204,42 @@ void TestDetachClearsLayers()
     CheckTrue("next frame: agent connection dropped", !s.h.a.rpc.IsConnected());
 }
 
+// One pump with the attach retry due, whatever its 3 s throttle says.
+void PumpWithRetryDue(Harness &h)
+{
+    h.a.ctl.lastAttachTry = 0;
+    nxtdbg::ctl::PumpControl(h.a);
+}
+
+// `--attach <pid>` keeps retrying until the section appears. A detach in the
+// meantime has to end that, or the debugger attaches behind the user's back.
+void TestDetachCancelsPendingAttach()
+{
+    ControlSession             s;
+    nxtdbg::ctl::LaunchOptions options;
+    options.attachMode = nxtdbg::ctl::AttachMode::Pid;
+    options.attachPid  = GetCurrentProcessId();
+    if (!s.Open(options))
+    {
+        return;
+    }
+    PumpWithRetryDue(s.h);
+    CheckTrue("pending attach: no section, not bound", !s.h.a.session.IsOpen());
+    CheckStr("pending attach: reported",
+             Text(s.Ask("{\"cmd\":\"status\"}"), "attach_pending"), "true");
+
+    CheckStr("pending attach: detach ok", Text(s.Ask("{\"cmd\":\"detach\"}"), "ok"), "true");
+    s.h.section = test::PublishSection(*test::MakeSnapshot());
+    PumpWithRetryDue(s.h);
+    PumpWithRetryDue(s.h);
+    CheckTrue("pending attach: not bound after detach", !s.h.a.session.IsOpen());
+
+    // The section was there to bind: asking for it again does.
+    s.h.a.ctl.isAttachPending = true;
+    PumpWithRetryDue(s.h);
+    CheckTrue("pending attach: would have bound without the detach", s.h.a.session.IsOpen());
+}
+
 // A null window makes the WM_CLOSE a message to this thread, nobody else's.
 bool TakeCloseMessage()
 {
@@ -251,6 +284,7 @@ int main()
         { "nested args", TestNestedArgs },
         { "disabled opens no pipe", TestDisabledOpensNoPipe },
         { "detach clears layers", TestDetachClearsLayers },
+        { "detach cancels a pending attach", TestDetachCancelsPendingAttach },
         { "quit", TestQuit },
     });
 }

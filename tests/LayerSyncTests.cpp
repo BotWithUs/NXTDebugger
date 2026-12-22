@@ -27,7 +27,6 @@ using test::CountCalls;
 using test::Harness;
 using test::JsonValue;
 using test::kNpcKey;
-using test::kPlayerKey;
 using test::LayerId;
 
 constexpr const char *kBatch     = "debug_draw_set_batch";
@@ -102,9 +101,15 @@ void SetAge(Harness &h, LayerId id, uint64_t ageMs)
     }
 }
 
-// Npc and player on screen, the recorded calls dropped.
+// An npc, a player and a projectile (box, line and caption) on screen: both the
+// entity and the fast group. The calls that drew them are dropped.
+constexpr const char *kAllKeys = "dbg:npc:11,dbg:player:8,dbg:proj:77:5:-1:-1,"
+                                 "dbg:proj:77:5:-1:-1:l,dbg:proj:77:5:-1:-1:t";
+constexpr long long   kAllDraws = 5;
+
 bool SetupWithDraws(Harness &h)
 {
+    h.Layer(LayerId::Projectile).isEnabled = true;
     h.Layer(LayerId::Npc).isEnabled    = true;
     h.Layer(LayerId::Player).isEnabled = true;
     if (!h.Setup())
@@ -112,7 +117,7 @@ bool SetupWithDraws(Harness &h)
         return false;
     }
     h.Frame();
-    CheckEq("  npc and player drawn", SentCount(h, LayerId::Npc) + SentCount(h, LayerId::Player), 2);
+    CheckEq("  every layer drawn", TotalSentDraws(h.a.layers), kAllDraws);
     h.agent.TakeCalls();
     return true;
 }
@@ -198,14 +203,14 @@ void TestDetachClears()
     nxtdbg::overlay::ReleaseLayersOnDetach(h.a);
     CheckEq("detach: nothing sent while attached",
             static_cast<long long>(h.agent.TakeCalls().size()), 0);
-    CheckEq("detach: draws kept while attached", TotalSentDraws(h.a.layers), 2);
+    CheckEq("detach: draws kept while attached", TotalSentDraws(h.a.layers), kAllDraws);
 
     h.a.session.Close();
     h.Frame();
     const std::vector<AgentCall> calls = h.agent.TakeCalls();
     CheckEq("detach: one call", static_cast<long long>(calls.size()), 1);
     CheckStr("detach: clears exactly the sent keys", ClearedKeys(calls),
-             std::string(kNpcKey) + "," + kPlayerKey);
+             kAllKeys);
     CheckEq("detach: sent maps empty", TotalSentDraws(h.a.layers), 0);
 }
 
@@ -223,8 +228,72 @@ void TestMoveToAnotherPidClears()
     const std::vector<AgentCall> calls = h.agent.TakeCalls();
     CheckEq("other pid: one call", static_cast<long long>(calls.size()), 1);
     CheckStr("other pid: clears exactly the sent keys", ClearedKeys(calls),
-             std::string(kNpcKey) + "," + kPlayerKey);
+             kAllKeys);
     CheckEq("other pid: sent maps empty", TotalSentDraws(h.a.layers), 0);
+}
+
+// A re-attach can drop one connection and open the next between two frames, so
+// the driver sees "connected" both times. Only this process may be opened: the
+// old connection is put on record as another pid's.
+void TestNewPidWithoutVisibleDisconnect()
+{
+    Harness h;
+    if (!SetupWithDraws(h))
+    {
+        return;
+    }
+    h.a.layers.connectedPid = h.a.rpc.Pid() + 1;
+    h.Frame();
+    const std::vector<AgentCall> calls = h.agent.TakeCalls();
+    CheckEq("new pid: every layer sent again", Sends(calls), 3);
+    CheckEq("new pid: nothing to clear on the new connection", Clears(calls), 0);
+    CheckEq("new pid: draws on record", TotalSentDraws(h.a.layers), kAllDraws);
+}
+
+// The reply says how many items were dropped, not which, so none can be
+// trusted to be on screen.
+void TestPartialBatchIsSentAgain()
+{
+    Harness h;
+    h.Layer(LayerId::Projectile).isEnabled = true;
+    if (!h.Setup())
+    {
+        return;
+    }
+    h.agent.DropOnePerBatch("bad colour");
+    h.Frame();
+    h.agent.TakeCalls();
+    CheckEq("partial batch: every key kept for a later clear", SentCount(h, LayerId::Projectile), 3);
+    CheckTrue("partial batch: shown as a warning", h.Sent(LayerId::Projectile).isWarning);
+
+    h.agent.AcceptAll();
+    h.RefreshFrame(true);
+    const std::vector<AgentCall> calls = h.agent.TakeCalls();
+    const JsonValue *items = calls.empty() ? nullptr : calls.front().params.Find("items");
+    CheckEq("partial batch: whole layer sent again",
+            items != nullptr ? static_cast<long long>(items->arrVal.size()) : 0, 3);
+    h.RefreshFrame(true);
+    CheckEq("partial batch: settled once accepted", Sends(h.agent.TakeCalls()), 0);
+}
+
+void TestRejectedLayerIsCleared()
+{
+    Harness h;
+    if (!SetupWithDraws(h))
+    {
+        return;
+    }
+    h.agent.Refuse(kBatch, "bad colour");
+    SetAge(h, LayerId::Npc, 40000);
+    h.RefreshFrame(false);
+    CheckTrue("rejected layer: latched off", h.Sent(LayerId::Npc).isRejected);
+    CheckStr("rejected layer: its draws are cleared", ClearedKeys(h.agent.TakeCalls()), kNpcKey);
+    CheckEq("rejected layer: nothing on record", SentCount(h, LayerId::Npc), 0);
+    CheckEq("rejected layer: the others stay", TotalSentDraws(h.a.layers), kAllDraws - 1);
+
+    h.agent.AcceptAll();
+    h.RefreshFrame(false);
+    CheckEq("rejected layer: not sent again", Sends(h.agent.TakeCalls()), 0);
 }
 
 void TestAppExit()
@@ -238,7 +307,7 @@ void TestAppExit()
     const std::vector<AgentCall> calls = h.agent.TakeCalls();
     CheckEq("exit: one call", static_cast<long long>(calls.size()), 1);
     CheckStr("exit: clears exactly the sent keys", ClearedKeys(calls),
-             std::string(kNpcKey) + "," + kPlayerKey);
+             kAllKeys);
     CheckEq("exit: sent maps empty", TotalSentDraws(h.a.layers), 0);
 
     h.a.rpc.Disconnect();
@@ -327,6 +396,9 @@ int main()
         { "resend age", TestResendAge },
         { "detach clears", TestDetachClears },
         { "move to another pid clears", TestMoveToAnotherPidClears },
+        { "new pid without a visible disconnect", TestNewPidWithoutVisibleDisconnect },
+        { "partial batch is sent again", TestPartialBatchIsSentAgain },
+        { "rejected layer is cleared", TestRejectedLayerIsCleared },
         { "app exit", TestAppExit },
         { "untick one layer", TestUntickOneLayer },
         { "refused clear is retried", TestRefusedClearIsRetried },

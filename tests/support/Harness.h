@@ -23,8 +23,7 @@ using nxtdbg::overlay::LayerId;
 using nxtdbg::overlay::LayerRuntime;
 using nxtdbg::overlay::LayerSettings;
 
-constexpr const char *kNpcKey    = "dbg:npc:11";
-constexpr const char *kPlayerKey = "dbg:player:8";
+constexpr const char *kNpcKey = "dbg:npc:11";
 
 // The player at 3200,3200 with one npc, one other player and one projectile
 // close by. On the heap: a Snapshot is too big for the stack.

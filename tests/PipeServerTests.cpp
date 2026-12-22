@@ -2,9 +2,12 @@
 // per-pid pipe name, with the test thread standing in for the UI thread that
 // drains the queue.
 //
-// Offline: only this process's own pid is used. The shared alias name may be
-// owned by a debugger that is really running, so no test opens it or depends
-// on who holds it.
+// Offline: only this process's own pid is used. The server also claims the
+// shared alias name when no running debugger holds it; no test opens it.
+//
+// Limit: a tool that connects to the alias, or to the per-pid name, while a
+// test runs is a client like any other. It is included in ConnectionCount(),
+// and a request it sends lands in the queue, so either can fail a check.
 
 #include "support/Check.h"
 #include "support/PipeIo.h"
@@ -34,9 +37,8 @@ using test::WaitFor;
 
 using Request = std::shared_ptr<CtlRequest>;
 
-constexpr size_t kLineCap      = 1024 * 1024;   // a longer line is refused
-constexpr auto   kPromptStop   = std::chrono::seconds(3);
-constexpr DWORD  kNoReplyMs    = 50;
+constexpr size_t kLineCap    = 1024 * 1024;   // a longer line is refused
+constexpr auto   kPromptStop = std::chrono::seconds(3);
 
 void CheckResult(const char *what, IoResult got, IoResult want)
 {
@@ -114,11 +116,9 @@ void TestRoundTripAndFraming()
     ExpectExchange("two lines in one write: first", srv, client, "two", "reply two");
     ExpectExchange("two lines in one write: second", srv, client, "three", "reply three");
 
+    // Had the first half been queued by itself, it would be the next request.
     client.Send("spl");
     CheckTrue("split line: first half read by the server", client.Flush());
-    std::string early;
-    CheckResult("split line: no reply to half a line", client.RecvLine(early, kNoReplyMs),
-                IoResult::Timeout);
     client.Send("it\n");
     ExpectExchange("split line: joined", srv, client, "split", "reply split");
 
