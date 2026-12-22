@@ -169,12 +169,30 @@ bool ReadInt4(Reader &r, int64_t out[4])
 bool MatchRowString(const char *k, uint32_t n, Reader &r, DrawRow &out)
 {
     using nxt::rpc::msgpack::StrEq;
-    if (StrEq(k, n, "key"))     { return ReadStrInto(r, out.key); }
-    if (StrEq(k, n, "kind"))    { return ReadStrInto(r, out.kind); }
-    if (StrEq(k, n, "space"))   { return ReadStrInto(r, out.space); }
-    if (StrEq(k, n, "project")) { return ReadStrInto(r, out.project); }
-    if (StrEq(k, n, "font"))    { return ReadStrInto(r, out.font); }
-    if (StrEq(k, n, "text"))    { return ReadStrInto(r, out.text); }
+    if (StrEq(k, n, "key"))
+    {
+        return ReadStrInto(r, out.key);
+    }
+    if (StrEq(k, n, "kind"))
+    {
+        return ReadStrInto(r, out.kind);
+    }
+    if (StrEq(k, n, "space"))
+    {
+        return ReadStrInto(r, out.space);
+    }
+    if (StrEq(k, n, "project"))
+    {
+        return ReadStrInto(r, out.project);
+    }
+    if (StrEq(k, n, "font"))
+    {
+        return ReadStrInto(r, out.font);
+    }
+    if (StrEq(k, n, "text"))
+    {
+        return ReadStrInto(r, out.text);
+    }
     return false;
 }
 
@@ -183,17 +201,87 @@ bool MatchRowScalar(const char *k, uint32_t n, Reader &r, DrawRow &out, bool &is
     using nxt::rpc::msgpack::StrEq;
     isHit = true;
     int64_t v = 0;
-    if (StrEq(k, n, "plane"))     { if (!r.ReadInt(v)) { return false; } out.plane = v; return true; }
-    if (StrEq(k, n, "color"))     { if (!r.ReadInt(v)) { return false; } out.color = static_cast<uint32_t>(v); return true; }
-    if (StrEq(k, n, "thickness")) { if (!r.ReadInt(v)) { return false; } out.thickness = v; return true; }
-    if (StrEq(k, n, "z"))         { if (!r.ReadInt(v)) { return false; } out.z = v; return true; }
-    if (StrEq(k, n, "ttl_ms"))    { if (!r.ReadInt(v)) { return false; } out.ttlMs = v; return true; }
+    if (StrEq(k, n, "plane"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.plane = v;
+        return true;
+    }
+    if (StrEq(k, n, "color"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.color = static_cast<uint32_t>(v);
+        return true;
+    }
+    if (StrEq(k, n, "thickness"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.thickness = v;
+        return true;
+    }
+    if (StrEq(k, n, "z"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.z = v;
+        return true;
+    }
+    if (StrEq(k, n, "ttl_ms"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.ttlMs = v;
+        return true;
+    }
     bool b = false;
-    if (StrEq(k, n, "filled"))    { if (!r.ReadBool(b)) { return false; } out.isFilled = b; return true; }
-    if (StrEq(k, n, "closed"))    { if (!r.ReadBool(b)) { return false; } out.isClosed = b; return true; }
-    if (StrEq(k, n, "resolved"))  { if (!r.ReadBool(b)) { return false; } out.isResolved = b; return true; }
-    if (StrEq(k, n, "geom"))      { return ReadInt4(r, out.geom); }
-    if (StrEq(k, n, "rect"))      { return ReadInt4(r, out.rect); }
+    if (StrEq(k, n, "filled"))
+    {
+        if (!r.ReadBool(b))
+        {
+            return false;
+        }
+        out.isFilled = b;
+        return true;
+    }
+    if (StrEq(k, n, "closed"))
+    {
+        if (!r.ReadBool(b))
+        {
+            return false;
+        }
+        out.isClosed = b;
+        return true;
+    }
+    if (StrEq(k, n, "resolved"))
+    {
+        if (!r.ReadBool(b))
+        {
+            return false;
+        }
+        out.isResolved = b;
+        return true;
+    }
+    if (StrEq(k, n, "geom"))
+    {
+        return ReadInt4(r, out.geom);
+    }
+    if (StrEq(k, n, "rect"))
+    {
+        return ReadInt4(r, out.rect);
+    }
     isHit = false;
     return true;
 }
@@ -885,9 +973,18 @@ void BuildHighlightParams(const HighlightForm &f, ParamBuilder &p)
     case 1:
         // Exactly one of npc / player / self — two is an error and none is an
         // error, because "which wins" is not a rule a caller can guess.
-        if (f.entityMode == 0)      { p.AddInt("npc", f.entityIndex); }
-        else if (f.entityMode == 1) { p.AddInt("player", f.entityIndex); }
-        else                        { p.AddBool("self", true); }
+        if (f.entityMode == 0)
+        {
+            p.AddInt("npc", f.entityIndex);
+        }
+        else if (f.entityMode == 1)
+        {
+            p.AddInt("player", f.entityIndex);
+        }
+        else
+        {
+            p.AddBool("self", true);
+        }
         p.AddInt("w", f.entityW);
         p.AddInt("h", f.entityH);
         p.AddInt("plane", f.plane);
@@ -934,10 +1031,22 @@ bool NeedsResolve(const DrawRow &row)
 
 ImU32 ProjectColor(const std::string &project)
 {
-    if (project == "ok")            { return theme::kGood; }
-    if (project == "off_viewport")  { return theme::kWarn; }
-    if (project == "behind_camera") { return theme::kBad; }
-    if (project == "unavailable")   { return theme::kBad; }
+    if (project == "ok")
+    {
+        return theme::kGood;
+    }
+    if (project == "off_viewport")
+    {
+        return theme::kWarn;
+    }
+    if (project == "behind_camera")
+    {
+        return theme::kBad;
+    }
+    if (project == "unavailable")
+    {
+        return theme::kBad;
+    }
     return theme::kTextDim;         // "n/a" — nothing was projected
 }
 
