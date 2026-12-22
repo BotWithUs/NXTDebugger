@@ -111,7 +111,8 @@ void DrawControls(DrawHistory &history, TabState &st)
     {
         ImGui::SetTooltip("The tap does not say which client made a call. One counts as ours when\n"
                           "its id, method and parameters match a call this debugger sent in the\n"
-                          "last 10 seconds. Anything uncertain is listed as another client's.");
+                          "last 10 seconds, while subscribed. Anything uncertain is listed as\n"
+                          "another client's.");
     }
     ImGui::SameLine(0.0f, ImGui::GetFontSize());
     if (ImGui::Button("Clear history"))

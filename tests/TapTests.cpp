@@ -244,6 +244,18 @@ public:
         }
     }
 
+    // A length prefix with no body behind it.
+    void PushLength(uint32_t len)
+    {
+        for (Instance &inst : instances_)
+        {
+            if (inst.isSubscribed)
+            {
+                WriteBytes(inst, &len, sizeof(len));
+            }
+        }
+    }
+
     // "+topic" per subscribe and "-topic" per unsubscribe, in order.
     std::string Log()
     {
@@ -251,8 +263,10 @@ public:
         return log_;
     }
 
-    int  Connections() const { return connections_; }
+    int     Connections() const { return connections_; }
+    int64_t LastCallId()  const { return lastCallId_; }
     void SetAnswer(Answer answer) { answer_ = answer; }
+    void SetEchoing(bool isEchoing) { isEchoing_ = isEchoing; }
 
     static Bytes PushFrame(const Bytes &data, const char *topic)
     {
@@ -325,13 +339,16 @@ private:
         const uint32_t len = static_cast<uint32_t>(body.size());
         std::memcpy(frame.data(), &len, 4);
         std::copy(body.begin(), body.end(), frame.begin() + 4);
+        WriteBytes(inst, frame.data(), static_cast<DWORD>(frame.size()));
+    }
 
+    static void WriteBytes(Instance &inst, const void *bytes, DWORD len)
+    {
         std::lock_guard lock(inst.writeMx);
         OVERLAPPED ov{};
         ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         DWORD n = 0;
-        const BOOL isDone = WriteFile(inst.pipe, frame.data(), static_cast<DWORD>(frame.size()),
-                                      nullptr, &ov);
+        const BOOL isDone = WriteFile(inst.pipe, bytes, len, nullptr, &ov);
         Finish(inst, ov, isDone, n);
         CloseHandle(ov.hEvent);
     }
@@ -430,9 +447,13 @@ private:
         }
         else
         {
-            // Well before the reply, as the real order can be.
-            Push(TapOf(req));
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            lastCallId_ = req.id;
+            if (isEchoing_)
+            {
+                // Well before the reply, as the real order can be.
+                Push(TapOf(req));
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
         }
         SendRaw(inst, ReplyTo(req.id));
         return true;
@@ -471,12 +492,14 @@ private:
         return out;
     }
 
-    Instance            instances_[2];
-    std::atomic<Answer> answer_;
-    std::atomic<bool>   isStopping_{false};
-    std::atomic<int>    connections_{0};
-    std::mutex          mx_;
-    std::string         log_;
+    Instance             instances_[2];
+    std::atomic<Answer>  answer_;
+    std::atomic<bool>    isEchoing_{true};
+    std::atomic<bool>    isStopping_{false};
+    std::atomic<int>     connections_{0};
+    std::atomic<int64_t> lastCallId_{0};
+    std::mutex           mx_;
+    std::string          log_;
 };
 
 uint32_t Pid()
@@ -494,14 +517,14 @@ Bytes ParamsWithKey(const char *key)
     return out;
 }
 
-Bytes TapSet(const char *key)
+Bytes TapSet(const char *key, int64_t id = 77)
 {
     const Bytes params = ParamsWithKey(key);
     Bytes  out(256);
     Writer w(out.data(), out.size());
     w.WriteMapHeader(3);
     w.WriteCStr("method"); w.WriteCStr("debug_draw_set");
-    w.WriteCStr("id");     w.WriteInt(77);
+    w.WriteCStr("id");     w.WriteInt(id);
     w.WriteCStr("params"); w.WriteRaw(params.data(), static_cast<uint32_t>(params.size()));
     out.resize(w.BytesWritten());
     return out;
@@ -591,6 +614,69 @@ void TestNoReconnectStorm()
     CheckEq("two connections in two seconds", WaitFor([&] { return server.Connections() == 2; }), 1);
 }
 
+// Neither length can be a frame, so nothing after it can be trusted either.
+void TestBadFrameLength()
+{
+    for (const uint32_t len : {0u, 4u * 1024 * 1024 + 1})
+    {
+        PipeServer server;
+        rpc::TapClient tap;
+        tap.Maintain(Pid(), 1000);
+        const ListenerId l = tap.Subscribe("rpc.tap", {});
+        WaitFor([&] { return tap.StateOf(l) == SubscriptionState::Active; });
+        CheckEq("subscribed before the bad length", tap.IsConnected(), 1);
+        server.PushLength(len);
+        CheckEq("a bad frame length ends the connection",
+                WaitFor([&] { return !tap.IsConnected(); }), 1);
+    }
+}
+
+// The retry delay belongs to the client that failed, not to the next one.
+void TestNewPidConnectsAtOnce()
+{
+    PipeServer server;
+    rpc::TapClient tap;
+    tap.Maintain(Pid() + 1, 1000);   // pids are multiples of 4, so nobody serves this one
+    CheckEq("no server for the first pid", tap.IsConnected(), 0);
+    tap.Maintain(Pid(), 1001);
+    CheckEq("another pid does not wait for the retry", tap.IsConnected(), 1);
+}
+
+// The server's buffer holds nothing and it never reads, so the write cannot
+// finish. It stays connected, so only the failed write can mark the tap broken.
+void TestStuckWrite()
+{
+    wchar_t name[64];
+    std::swprintf(name, 64, L"\\\\.\\pipe\\BotWithUs_%lu", GetCurrentProcessId());
+    const HANDLE pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX,
+                                         PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 0, 0,
+                                         nullptr);
+    const HANDLE returned = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<bool> isRescued{false};
+    {
+        rpc::TapClient tap;
+        tap.Maintain(Pid(), 1000);
+        CheckEq("connected to a server that never reads", tap.IsConnected(), 1);
+        // Without a timeout Subscribe would hang the suite, so end it from here.
+        std::jthread rescuer([&]
+        {
+            if (WaitForSingleObject(returned, 3000) == WAIT_TIMEOUT)
+            {
+                isRescued = true;
+                DisconnectNamedPipe(pipe);
+            }
+        });
+        const ListenerId l = tap.Subscribe("rpc.tap", {});
+        SetEvent(returned);
+        rescuer.join();
+        CheckEq("a stuck subscribe gives up by itself", isRescued.load(), 0);
+        CheckEq("and reports no listener", static_cast<long long>(l), 0);
+        CheckEq("and the connection counts as broken", tap.IsConnected(), 0);
+    }
+    CloseHandle(returned);
+    CloseHandle(pipe);
+}
+
 // Disconnect joins the reader while callbacks are running.
 void TestDisconnectUnderLoad()
 {
@@ -634,11 +720,14 @@ void Frame(panels::DrawHistoryFeed &feed, rpc::TapClient &tap, uint64_t nowMs, b
     panels::UpdateDrawHistoryFeed(feed, tap, Pid(), isOpen);
 }
 
+// Each try is one retry interval later: a server that has just hung up may not be
+// listening again yet.
 bool WaitActive(panels::DrawHistoryFeed &feed, rpc::TapClient &tap, uint64_t nowMs)
 {
     return WaitFor([&]
     {
         Frame(feed, tap, nowMs);
+        nowMs += rpc::TapClient::kRetryIntervalMs;
         return View(feed).listeningSince != 0;
     });
 }
@@ -728,6 +817,61 @@ void TestOwnCallEndToEnd()
     }
 }
 
+// Another client's debug_draw_set, identical to the last one we sent. 1 when it
+// is taken for ours, 0 when not, -1 when it never arrived.
+int PushedAsOwn(PipeServer &server, const panels::DrawHistoryFeed &feed)
+{
+    const uint64_t before = View(feed).revision;
+    server.Push(TapSet("same", server.LastCallId()));
+    if (!WaitFor([&] { return View(feed).revision != before; }))
+    {
+        return -1;
+    }
+    const panels::HistoryView v = View(feed);
+    return v.calls.empty() ? -1 : v.calls.back()->isOwn;
+}
+
+// Calls of ours that the tap never delivered must not hide another client's.
+void TestUndeliveredOwnCalls()
+{
+    PipeServer server;
+    server.SetEchoing(false);
+    panels::DrawHistoryFeed feed;
+    rpc::TapClient tap;
+    rpc::RpcClient client;
+    client.Connect(Pid());
+    panels::ObserveOwnCalls(feed.history, client);
+    const auto send = [&]
+    {
+        const Bytes params = ParamsWithKey("same");
+        Bytes reply;
+        client.Call("debug_draw_set", params.data(), static_cast<uint32_t>(params.size()), reply,
+                    2000);
+    };
+
+    Frame(feed, tap, 1000, false);
+    send();
+    Frame(feed, tap, 1000);
+    WaitFor([&] { return tap.StateOf(feed.listener) == SubscriptionState::Active; });
+    CheckEq("sent while closed, seen before the next frame: not ours", PushedAsOwn(server, feed), 0);
+    WaitActive(feed, tap, 1000);
+    CheckEq("sent while closed, seen after it: not ours", PushedAsOwn(server, feed), 0);
+
+    send();
+    CheckEq("sent while subscribed: ours", PushedAsOwn(server, feed), 1);
+
+    send();
+    Frame(feed, tap, 1000, false);
+    WaitActive(feed, tap, 1000);
+    CheckEq("panel closed and reopened since: not ours", PushedAsOwn(server, feed), 0);
+
+    send();
+    server.DropClients();
+    WaitFor([&] { return !tap.IsConnected(); });
+    WaitActive(feed, tap, 2000);
+    CheckEq("reconnected since: not ours", PushedAsOwn(server, feed), 0);
+}
+
 }   // namespace
 
 int main()
@@ -740,11 +884,15 @@ int main()
     TestRefusals();
     TestDropAndReconnect();
     TestNoReconnectStorm();
+    TestBadFrameLength();
+    TestNewPidConnectsAtOnce();
+    TestStuckWrite();
     TestDisconnectUnderLoad();
     TestFeedConnectFailsFirst();
     TestFeedFollowsPanel();
     TestFeedReconnects();
     TestOwnCallEndToEnd();
+    TestUndeliveredOwnCalls();
     std::printf("%d failure(s)\n", failures);
     return failures;
 }

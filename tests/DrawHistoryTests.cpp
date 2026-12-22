@@ -387,10 +387,29 @@ void TestRingBounds()
     CheckEq("clear resets the byte count", static_cast<long long>(byBytes.Bytes()), 0);
 }
 
+// Whichever text is long, the byte bound has to see it.
+void TestRingCountsEveryText()
+{
+    for (std::string dd::DrawCall::*text :
+         {&dd::DrawCall::method, &dd::DrawCall::target, &dd::DrawCall::detail})
+    {
+        dd::CallRing ring(1000, 4 * (sizeof(dd::DrawCall) + 1100));
+        for (int i = 0; i < 20; ++i)
+        {
+            dd::DrawCall call;
+            call.*text = std::string(1000, 'x');
+            ring.Push(std::make_shared<const dd::DrawCall>(std::move(call)));
+        }
+        CheckEq("four long calls fit, whichever text is long",
+                static_cast<long long>(ring.Calls().size()), 4);
+    }
+}
+
 // Our own overlay traffic is far heavier than what it could push out.
 void TestOwnNeverEvictsOthers()
 {
     dd::DrawHistory h;
+    h.NoteListening(1, 100);
     Feed(h, TapPayload("debug_draw_set", 7, KeyParams("theirs")), 1000);
     const Bytes ours = KeyParams("ours");
     for (int i = 0; i < 5000; ++i)
@@ -430,6 +449,7 @@ void TestOwnMatching()
     const Bytes a = KeyParams("a");
     const Bytes b = KeyParams("b");
     dd::DrawHistory h;
+    h.NoteListening(1, 100);
     Sent(h, "debug_draw_set", 5, a, 1000);
     CheckEq("same id, other parameters: not ours", IsOwn(h, "debug_draw_set", 5, b, 1001), 0);
     CheckEq("same id, other method: not ours", IsOwn(h, "debug_draw_clear", 5, a, 1001), 0);
@@ -444,6 +464,29 @@ void TestOwnMatching()
     CheckEq("still ours after 10 s", IsOwn(h, "debug_draw_set", 7, a, 13000), 1);
     Sent(h, "debug_draw_set", 8, a, 3000);
     CheckEq("too old to trust", IsOwn(h, "debug_draw_set", 8, a, 13001), 0);
+}
+
+// A sent call the tap cannot deliver must not claim another client's later one.
+void TestSentNeedsSubscription()
+{
+    const Bytes a = KeyParams("a");
+    dd::DrawHistory h;
+    Sent(h, "debug_draw_set", 1, a, 1000);
+    CheckEq("sent without a subscription: not ours", IsOwn(h, "debug_draw_set", 1, a, 1001), 0);
+    h.NoteListening(1, 100);
+    CheckEq("nor once there is one", IsOwn(h, "debug_draw_set", 1, a, 1001), 0);
+
+    Sent(h, "debug_draw_set", 2, a, 1000);
+    h.NoteListening(1, 200);
+    CheckEq("the same subscription keeps it: ours", IsOwn(h, "debug_draw_set", 2, a, 1001), 1);
+
+    Sent(h, "debug_draw_set", 3, a, 1000);
+    h.NoteListening(2, 300);
+    CheckEq("subscription replaced: not ours", IsOwn(h, "debug_draw_set", 3, a, 1001), 0);
+
+    Sent(h, "debug_draw_set", 4, a, 1000);
+    h.NoteListening(0, 400);
+    CheckEq("subscription lost: not ours", IsOwn(h, "debug_draw_set", 4, a, 1001), 0);
 }
 
 void TestOwnLogIsBounded()
@@ -461,6 +504,7 @@ void TestOwnLogIsBounded()
 void TestSentReadsAreIgnored()
 {
     dd::DrawHistory h;
+    h.NoteListening(1, 100);
     const Bytes a = KeyParams("a");
     Sent(h, "debug_draw_set", 1, a, 1000);
     for (int i = 0; i < 1000; ++i)
@@ -530,8 +574,10 @@ int main()
     TestTruncated();
     TestHostile();
     TestRingBounds();
+    TestRingCountsEveryText();
     TestOwnNeverEvictsOthers();
     TestOwnMatching();
+    TestSentNeedsSubscription();
     TestOwnLogIsBounded();
     TestSentReadsAreIgnored();
     TestGaps();

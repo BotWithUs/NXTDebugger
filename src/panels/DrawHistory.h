@@ -82,7 +82,9 @@ DecodeResult DecodeTapCall(const uint8_t *data, uint32_t len, DecodedCall &out);
 // The calls this debugger sent recently. The tap does not say which client made
 // a call, and request ids are counted per connection, so a call is taken for ours
 // when id, method and parameter bytes all match one sent within kMaxAgeMs. That
-// is a best match, not proof. Each sent call matches once.
+// is a best match, not proof. Each sent call matches once. DrawHistory notes a call
+// only while the tap can deliver it: one it never delivers would stay here and
+// claim another client's identical call.
 // ---------------------------------------------------------------------------
 class OwnCallLog
 {
@@ -153,13 +155,16 @@ public:
     // Reader thread: one rpc.tap payload.
     void OnTap(const uint8_t *data, uint32_t len, TimeStamp now);
 
-    // Any thread, before the request is written.
+    // Any thread, before the request is written. Ignored without a confirmed
+    // subscription, so a call sent just before one may be listed as another
+    // client's.
     void NoteSent(std::string_view method, int64_t id, const uint8_t *params, uint32_t paramsLen,
                   uint64_t nowMs);
 
     // Once per frame: the confirmed subscription, or 0 for none. Losing one
-    // leaves a Gap entry after its calls, so report the loss before asking for
-    // the next subscription, which can deliver at once.
+    // forgets the calls noted as sent and leaves a Gap entry after its calls, so
+    // report the loss before asking for the next subscription, which can deliver
+    // at once.
     void NoteListening(uint64_t subscription, uint64_t wallMs);
 
     // The user's Clear: drops the entries and counters, not the listening state.

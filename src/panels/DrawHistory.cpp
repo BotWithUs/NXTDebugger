@@ -521,6 +521,10 @@ void DrawHistory::NoteSent(std::string_view method, int64_t id, const uint8_t *p
         return;
     }
     std::lock_guard lock(mx_);
+    if (subscription_ == 0)
+    {
+        return;
+    }
     sentCalls_.NoteSent(method, id, params, paramsLen, nowMs);
 }
 
@@ -537,6 +541,7 @@ void DrawHistory::NoteListening(uint64_t subscription, uint64_t wallMs)
             Store(std::move(gap));
             gapSeq_ = lastSeq_;
         }
+        sentCalls_      = {};
         subscription_   = subscription;
         listeningSince_ = (subscription != 0) ? wallMs : 0;
         ++revision_;
