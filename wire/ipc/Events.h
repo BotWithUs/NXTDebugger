@@ -258,11 +258,13 @@ struct TokenRefreshedBody {
 };
 static_assert(sizeof(TokenRefreshedBody) <= kEventBodyMax);
 
+// `fatigue` and `risk` are reserved. The agent has no fatigue or risk model
+// and always sends 0.0 for both; consumers must not read meaning into them.
 struct BreakStartedBody {
     int32_t  durationSeconds;
     uint32_t _pad;
-    double   fatigue;          // [0,1]
-    double   risk;              // cumulative risk score
+    double   fatigue;          // reserved, always 0.0
+    double   risk;              // reserved, always 0.0
 };
 static_assert(sizeof(BreakStartedBody) <= kEventBodyMax);
 static_assert(offsetof(BreakStartedBody, fatigue) == 8, "BreakStartedBody fatigue offset");

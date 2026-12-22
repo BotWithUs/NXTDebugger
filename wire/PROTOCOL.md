@@ -639,11 +639,16 @@ All fields int32 at 4-byte strides unless noted.
 | `KeyInputBody` (8) | `key` 0 (u32 Win32 VK code), `isAlt` 4, `isCtrl` 5, `isShift` 6, `flags` 7 (u8 each) |
 | `TokenRefreshFiredBody` (16) | `expirySec` 0 (u64), `secondsRemainingAtFire` 8 (i64) |
 | `TokenRefreshedBody` (16) | `expirySec` 0 (u64), `secondsUntilExpiry` 8 (i64) |
-| `BreakStartedBody` (24) | `durationSeconds` 0, *pad* 4, `fatigue` 8 (f64, [0,1]), `risk` 16 (f64) |
+| `BreakStartedBody` (24) | `durationSeconds` 0, *pad* 4, `fatigue` 8 (f64, reserved, always 0.0), `risk` 16 (f64, reserved, always 0.0) |
 | `RadioGroupSelectBody` (20) | `ifaceId` 0, `componentId` 4, `subId` 8, `value` 12, `opcode` 16 |
 | `ChatMessageBody` (112) | `msgType` 0, `senderLen` 4 (u16), `textLen` 6 (u16), `buf` 8 |
 
 `targetType`: 0 = player, 1 = npc.
+
+`BreakStartedBody.durationSeconds` is the `schedule_break` `duration` in
+milliseconds divided by 1000, truncated. `fatigue` and `risk` are reserved: the
+agent has no fatigue or risk model and always sends `0.0` for both, so consumers
+must not read meaning into them.
 
 `KeyInputBody` is one key-down as the game received it. `key` is the generic
 VK (`VK_SHIFT`/`VK_CONTROL`/`VK_MENU`, not left/right), and the three modifier
@@ -734,6 +739,14 @@ Release agent answers `method not found: <name>` for them. Every other method in
 this table, `_debug.*` included, is present in both. `rpc.list_methods` tells you
 which set a given agent has. The `_debug.*` methods are diagnostics and test
 hooks, not data sources: their reply keys can change without notice.
+
+`schedule_break {duration}` starts a break of `duration` **milliseconds** now and
+replaces any active break; `interrupt_break` ends it early. `duration` is required and
+must be an integer no greater than 2147483647; a missing, non-integer or larger value
+is rejected with `schedule_break: bad_param duration`. Zero or less is accepted,
+replies `{}`, and does nothing. `set_break_policy` is **not implemented**: the name is
+reserved with no frozen parameter shape, and a call answers
+`method not found: set_break_policy`. The agent never starts a break on its own.
 
 `get_anchor_config` / `set_anchor_config {timeout_ms}` read and set how long the agent
 holds a queued action whose target is not yet clickable before refusing it (event 41);
