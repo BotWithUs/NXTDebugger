@@ -1,6 +1,8 @@
 #pragma once
 #include <Windows.h>
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace nxtdbg::rpc
@@ -22,6 +24,12 @@ enum class CallStatus : uint8_t
     ProtocolError,
     HandlerError,
 };
+
+// Told about each request on the calling thread, just BEFORE it is written: the
+// tap can deliver a copy of a call sooner than its reply. `params` is the encoded
+// value (empty for none) and is only valid during the call.
+using SendObserver = std::function<void(const char *method, int64_t id,
+                                        const uint8_t *params, uint32_t paramsLen)>;
 
 // RAII over a single client-side pipe HANDLE. NOT thread-safe by design — a
 // single console panel issues one Call at a time on the UI thread, with
@@ -49,6 +57,8 @@ public:
     // both happen between two draws of a panel, so IsConnected() cannot show it.
     uint32_t ConnectionSerial() const { return connectionSerial_; }
 
+    void SetSendObserver(SendObserver observer) { sendObserver_ = std::move(observer); }
+
     // Last connect / call status — drives the status pill in the UI.
     CallStatus     LastStatus()  const { return lastStatus_; }
     const wchar_t *LastError()   const { return lastErr_; }
@@ -68,6 +78,7 @@ private:
     HANDLE     pipe_       = INVALID_HANDLE_VALUE;
     DWORD      pid_        = 0;
     int64_t    nextId_     = 1;
+    SendObserver sendObserver_;
     uint32_t   connectionSerial_ = 0;
     CallStatus lastStatus_ = CallStatus::Disconnected;
     wchar_t    lastErr_[256]{};

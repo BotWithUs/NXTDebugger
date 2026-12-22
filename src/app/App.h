@@ -6,6 +6,7 @@
 #include "ctl/Control.h"
 #include "gameval/GameVal.h"
 #include "overlay/LayerSync.h"
+#include "panels/DrawHistoryFeed.h"
 #include "rpc/RpcClient.h"
 #include "rpc/TapClient.h"
 #include "wire/EventReader.h"
@@ -46,10 +47,14 @@ struct App
     int                   cs2RequestedScript    = -1;
     int                   cs2RequestedHighlight = -1;   // id to highlight in the asm
 
+    // The Debug Draw panel's call history. Declared before `tap` so that it is
+    // destroyed after it: the tap's reader thread writes to it.
+    panels::DrawHistoryFeed drawHistory;
+
     // Single shared pipe-tap connection. Multiple panels (RPC tap,
-    // script context, future broker topics) subscribe distinct topics on
-    // this one connection so the debugger uses one pipe slot for all push
-    // traffic, leaving spares for the RPC console and a second debugger.
+    // script context, Debug Draw) listen to topics on this one connection
+    // so the debugger uses one pipe slot for all push traffic, leaving
+    // spares for the RPC console and a second debugger.
     // Connect / disconnect tracked here in Update() (mirrors SHM attach).
     rpc::TapClient        tap;
     DWORD                 tapConnectedPid = 0;

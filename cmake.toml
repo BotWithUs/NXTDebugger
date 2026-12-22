@@ -381,6 +381,67 @@ compile-options = [
 name = "debug-draw"
 command = "$<TARGET_FILE:nxt_debugger_draw_tests>"
 
+# --- nxt_debugger_draw_history_tests (ctest) ---
+# The Debug Draw panel's call history (panels/DrawHistory.cpp): filtering,
+# decoding of hostile payloads, bounds, own-call matching. No ImGui, App or pipe.
+[target.nxt_debugger_draw_history_tests]
+type = "executable"
+sources = [
+    "tests/DrawHistoryTests.cpp",
+    "src/panels/DrawHistory.cpp",
+    "wire/rpc/MsgPack.cpp",
+]
+compile-features = ["cxx_std_23"]
+include-directories = [
+    "src",
+    "wire",
+]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+
+[[test]]
+name = "draw-history"
+command = "$<TARGET_FILE:nxt_debugger_draw_history_tests>"
+
+# --- nxt_debugger_tap_tests (ctest) ---
+# The topic listener registry, and TapClient / RpcClient / DrawHistoryFeed
+# against a private pipe server named after the test's own pid. No agent.
+[target.nxt_debugger_tap_tests]
+type = "executable"
+sources = [
+    "tests/TapTests.cpp",
+    "src/rpc/TopicRegistry.cpp",
+    "src/rpc/TapClient.cpp",
+    "src/rpc/RpcClient.cpp",
+    "src/panels/DrawHistory.cpp",
+    "src/panels/DrawHistoryFeed.cpp",
+    "src/log/Log.cpp",
+    "wire/rpc/MsgPack.cpp",
+]
+compile-features = ["cxx_std_23"]
+include-directories = [
+    "src",
+    "wire",
+]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+
+[[test]]
+name = "tap"
+command = "$<TARGET_FILE:nxt_debugger_tap_tests>"
+
 # --- nxt_debugger_layer_tests (ctest) ---
 # The overlay layers' pure half (overlay/Layers.cpp: selection, keys, diff,
 # batch encoding, reply classification) with the shared draw-param codec and
