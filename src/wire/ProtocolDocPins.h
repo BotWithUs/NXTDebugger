@@ -31,7 +31,7 @@ namespace nxt::ipc
 {
 
 // --- PROTOCOL.md §2.2 geometry ---
-static_assert(kProtocolVersion == 25);
+static_assert(kProtocolVersion == 26);
 static_assert(sizeof(SharedHeader) == 64);
 static_assert(sizeof(Snapshot) == 469192);
 
@@ -94,15 +94,16 @@ static_assert(offsetof(LocalPlayer, tileX) == 8);
 static_assert(offsetof(LocalPlayer, tileY) == 10);
 static_assert(offsetof(LocalPlayer, plane) == 12);
 static_assert(offsetof(LocalPlayer, flags) == 13);
-static_assert(offsetof(LocalPlayer, followingIndex) == 14);
+static_assert(offsetof(LocalPlayer, orientation) == 14);     // v26 (was 32)
+static_assert(sizeof(LocalPlayer::orientation) == 2);
 static_assert(offsetof(LocalPlayer, animationId) == 16);
 static_assert(offsetof(LocalPlayer, stanceId) == 20);
 static_assert(offsetof(LocalPlayer, targetIndex) == 24);
 static_assert(offsetof(LocalPlayer, targetType) == 26);
 static_assert(offsetof(LocalPlayer, isMember) == 27);
 static_assert(offsetof(LocalPlayer, spotAnimId) == 28);
-static_assert(offsetof(LocalPlayer, orientation) == 32);
-static_assert(offsetof(LocalPlayer, _orientationPad) == 34);
+static_assert(offsetof(LocalPlayer, followingIndex) == 32);  // v26 i32 (was i16 @14)
+static_assert(sizeof(LocalPlayer::followingIndex) == 4);
 static_assert(offsetof(LocalPlayer, skillCount) == 36);
 static_assert(offsetof(LocalPlayer, skills) == 40);
 static_assert(offsetof(LocalPlayer, runEnergy) == 552);   // v24
@@ -124,13 +125,15 @@ static_assert(offsetof(NpcEntry, tileX) == 8);
 static_assert(offsetof(NpcEntry, tileY) == 10);
 static_assert(offsetof(NpcEntry, plane) == 12);
 static_assert(offsetof(NpcEntry, flags) == 13);
-static_assert(offsetof(NpcEntry, followingIndex) == 14);
+static_assert(offsetof(NpcEntry, orientation) == 14);        // v26 (was 36)
+static_assert(sizeof(NpcEntry::orientation) == 2);
 static_assert(offsetof(NpcEntry, animationId) == 16);
 static_assert(offsetof(NpcEntry, stanceId) == 20);
 static_assert(offsetof(NpcEntry, hp) == 24);
 static_assert(offsetof(NpcEntry, maxHp) == 28);
 static_assert(offsetof(NpcEntry, spotAnimId) == 32);
-static_assert(offsetof(NpcEntry, orientation) == 36);
+static_assert(offsetof(NpcEntry, followingIndex) == 36);     // v26 i32 (was i16 @14)
+static_assert(sizeof(NpcEntry::followingIndex) == 4);
 static_assert(offsetof(NpcEntry, activeTypeId) == 40);   // v24
 static_assert(offsetof(NpcEntry, combatLevel) == 44);    // v24
 static_assert(sizeof(PlayerEntry) == 56);
@@ -139,19 +142,24 @@ static_assert(offsetof(PlayerEntry, tileX) == 4);
 static_assert(offsetof(PlayerEntry, tileY) == 6);
 static_assert(offsetof(PlayerEntry, plane) == 8);
 static_assert(offsetof(PlayerEntry, flags) == 9);
-static_assert(offsetof(PlayerEntry, followingIndex) == 10);
+static_assert(offsetof(PlayerEntry, orientation) == 10);     // v26 (was 28)
+static_assert(sizeof(PlayerEntry::orientation) == 2);
 static_assert(offsetof(PlayerEntry, animationId) == 12);
 static_assert(offsetof(PlayerEntry, stanceId) == 16);
 static_assert(offsetof(PlayerEntry, combatLevel) == 20);
 static_assert(offsetof(PlayerEntry, spotAnimId) == 24);
-static_assert(offsetof(PlayerEntry, orientation) == 28);
+static_assert(offsetof(PlayerEntry, followingIndex) == 28);  // v26 i32 (was i16 @10)
+static_assert(sizeof(PlayerEntry::followingIndex) == 4);
 static_assert(offsetof(PlayerEntry, name) == 32);        // v24, char[16]
 static_assert(sizeof(PlayerEntry::name) == 16);
 static_assert(offsetof(PlayerEntry, serverTileX) == 48);  // v25
 static_assert(offsetof(PlayerEntry, serverTileY) == 50);  // v25
 static_assert(offsetof(PlayerEntry, serverPlane) == 52);  // v25
 static_assert(offsetof(PlayerEntry, _serverTilePad) == 53);
+static_assert(kFlagMoving == 0x01);
 static_assert(kFlagNameTruncated == 0x02);                // v24
+static_assert(kFlagFollowingNpc == 0x04);                 // v26
+static_assert(kFlagFollowingPlayer == 0x08);              // v26
 static_assert(sizeof(LocationEntry) == 24);
 static_assert(offsetof(LocationEntry, typeId) == 0);
 static_assert(offsetof(LocationEntry, interactId) == 4);

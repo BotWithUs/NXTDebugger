@@ -229,6 +229,7 @@ JsonValue SceneNpcs(app::App &a, const nxt::ipc::Snapshot &s)
         Put(e, "anim", JInt(n.animationId));
         Put(e, "spot_anim", JInt(n.spotAnimId));
         Put(e, "following", JInt(n.followingIndex));
+        Put(e, "following_type", FollowingTypeJson(n.flags, n.followingIndex));
         Push(npcs, std::move(e));
     }
     return npcs;

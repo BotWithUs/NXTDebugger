@@ -5,6 +5,7 @@
 #include "app/EntityName.h"
 #include "app/Theme.h"
 #include "render/Texture.h"
+#include "wire/Following.h"
 #include "wire/LocalPlayer.h"
 #include "wire/SnapshotReader.h"
 
@@ -86,19 +87,43 @@ void OrientationCell(uint16_t v)
     }
 }
 
+// v26 follow target: the full i32 index with its kind ("npc 40000",
+// "player 325"), a dash for none, and a red BAD for a row whose index and kind
+// bits disagree.
+void FollowingCell(uint8_t flags, int32_t followingIndex)
+{
+    const wire::FollowingKind kind = wire::DecodeFollowingKind(flags, followingIndex);
+    if (kind == wire::FollowingKind::None)
+    {
+        ImGui::TextDisabled("—");
+        return;
+    }
+    char buf[48];
+    wire::FormatFollowing(buf, sizeof(buf), flags, followingIndex);
+    if (kind == wire::FollowingKind::Inconsistent)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(theme::kBad));
+        ImGui::TextUnformatted(buf);
+        ImGui::PopStyleColor();
+        return;
+    }
+    ImGui::TextUnformatted(buf);
+}
+
 void NpcsTab(app::App &a, const nxt::ipc::Snapshot &s)
 {
     static FilterBuf fb;
     DrawFilter(fb);
     char buf[64];
 
-    if (!ImGui::BeginTable("npcs", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY
+    if (!ImGui::BeginTable("npcs", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY
                                    | ImGuiTableFlags_BordersInnerH))
     {
         return;
     }
-    const char *cols[] = { "Idx", "Type", "Name", "Tile", "HP", "Anim", "Gfx", "Stance", "Facing" };
-    TableHeader(cols, 9);
+    const char *cols[] = { "Idx", "Type", "Name", "Tile", "HP", "Anim", "Gfx", "Stance", "Facing",
+                           "Follows" };
+    TableHeader(cols, 10);
 
     for (uint32_t i = 0; i < s.npcCount; ++i)
     {
@@ -131,6 +156,7 @@ void NpcsTab(app::App &a, const nxt::ipc::Snapshot &s)
         ImGui::TableSetColumnIndex(6); IntOrDash(n.spotAnimId);
         ImGui::TableSetColumnIndex(7); ImGui::Text("%d", n.stanceId);
         ImGui::TableSetColumnIndex(8); OrientationCell(n.orientation);
+        ImGui::TableSetColumnIndex(9); FollowingCell(n.flags, n.followingIndex);
     }
     ImGui::EndTable();
 }
@@ -141,13 +167,14 @@ void PlayersTab(const nxt::ipc::Snapshot &s)
     DrawFilter(fb);
     char buf[64];
 
-    if (!ImGui::BeginTable("plyrs", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY
+    if (!ImGui::BeginTable("plyrs", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY
                                      | ImGuiTableFlags_BordersInnerH))
     {
         return;
     }
-    const char *cols[] = { "Idx", "Combat", "Tile", "Anim", "Gfx", "Stance", "Flags", "Facing" };
-    TableHeader(cols, 8);
+    const char *cols[] = { "Idx", "Combat", "Tile", "Anim", "Gfx", "Stance", "Flags", "Facing",
+                           "Follows" };
+    TableHeader(cols, 9);
 
     for (uint32_t i = 0; i < s.playerCount; ++i)
     {
@@ -168,6 +195,7 @@ void PlayersTab(const nxt::ipc::Snapshot &s)
             theme::Pill("moving", theme::kInfo);
         }
         ImGui::TableSetColumnIndex(7); OrientationCell(p.orientation);
+        ImGui::TableSetColumnIndex(8); FollowingCell(p.flags, p.followingIndex);
     }
     ImGui::EndTable();
 }
