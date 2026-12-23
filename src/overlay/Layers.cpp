@@ -2,6 +2,7 @@
 
 #include "rpc/DrawParams.h"
 #include "rpc/MsgPack.h"
+#include "wire/Following.h"
 #include "wire/LocalPlayer.h"
 
 #include <algorithm>
@@ -184,11 +185,28 @@ int32_t NpcShownType(const nxt::ipc::NpcEntry &e)
 
 constexpr int kTargetPlayer  = 0;   // LocalPlayer::targetType (PROTOCOL.md)
 constexpr int kTargetNpc     = 1;
-constexpr int kTargetUnknown = -1;  // followingIndex carries no type
+constexpr int kTargetUnknown = -1;
 
-// Who a server index names. With a type (self's target) the list is known;
-// without one (npc / player followingIndex) a name is given only when exactly
-// one list holds that index, never a guess between two.
+// The follow target's list, from the v26 kind bits. A row whose bits and index
+// disagree (a producer bug) falls back to the untyped rule below.
+int FollowingTargetType(uint8_t flags, int32_t followingIndex)
+{
+    switch (wire::DecodeFollowingKind(flags, followingIndex))
+    {
+    case wire::FollowingKind::Npc:
+        return kTargetNpc;
+    case wire::FollowingKind::Player:
+        return kTargetPlayer;
+    case wire::FollowingKind::None:
+    case wire::FollowingKind::Inconsistent:
+        break;
+    }
+    return kTargetUnknown;
+}
+
+// Who a server index names. With a type (self's target, a v26 follow target)
+// the list is known; without one a name is given only when exactly one list
+// holds that index, never a guess between two.
 std::string TargetName(const nxt::ipc::Snapshot &s, const EntityLookup &lookup,
                        int32_t index, int type)
 {
@@ -233,7 +251,8 @@ void CollectNpcs(const nxt::ipc::Snapshot &s, int maxDistance, const EntityLooku
         c.maxHp       = e.maxHp;
         c.combatLevel = e.combatLevel;
         c.targetIndex = e.followingIndex;
-        c.targetName  = TargetName(s, lookup, e.followingIndex, kTargetUnknown);
+        c.targetName  = TargetName(s, lookup, e.followingIndex,
+                                   FollowingTargetType(e.flags, e.followingIndex));
         out.push_back(std::move(c));
     }
 }
@@ -260,7 +279,8 @@ void CollectPlayers(const nxt::ipc::Snapshot &s, int maxDistance, const EntityLo
         c.spotAnimId  = p.spotAnimId;
         c.combatLevel = p.combatLevel;
         c.targetIndex = p.followingIndex;
-        c.targetName  = TargetName(s, lookup, p.followingIndex, kTargetUnknown);
+        c.targetName  = TargetName(s, lookup, p.followingIndex,
+                                   FollowingTargetType(p.flags, p.followingIndex));
         out.push_back(std::move(c));
     }
 }

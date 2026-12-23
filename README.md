@@ -24,7 +24,7 @@ vendored here byte-for-byte from the agent that produces it:
 **You do not need the agent's source to build this repo, or to write your own
 consumer.** `wire/PROTOCOL.md` is written to be sufficient on its own, and
 everything it asserts is machine-checked (see below). The current protocol is
-**v19**; the pin lives in `src/attach/Session.h` and a mismatched agent is
+**v26**; the pin lives in `src/attach/Session.h` and a mismatched agent is
 refused at attach time rather than mis-decoded.
 
 ## Two gates keep the documentation honest

@@ -47,7 +47,7 @@ move between versions and there is no forward compatibility. This project pins
 it at compile time in `src/attach/Session.h`:
 
 ```cpp
-static_assert(nxt::ipc::kProtocolVersion == 25, ...);
+static_assert(nxt::ipc::kProtocolVersion == 26, ...);
 ```
 
 so a schema bump that lands here without a matching consumer update is a build
