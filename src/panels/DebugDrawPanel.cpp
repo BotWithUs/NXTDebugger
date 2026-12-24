@@ -1,4 +1,5 @@
 #include "DebugDrawLogic.h"
+#include "DrawHistoryTab.h"
 #include "Panels.h"
 
 #include "app/App.h"
@@ -2187,7 +2188,7 @@ void DrawControlTabs(app::App &a, DrawState &st)
         theme::EndCard();
         return;
     }
-    // A table of tabs rather than six near-identical Begin/End blocks — the
+    // A table of tabs rather than seven near-identical Begin/End blocks — the
     // same shape App::panels uses for the panels themselves, and it keeps the
     // scrolling-child wrapper in exactly one place.
     struct DriveTab
@@ -2203,6 +2204,7 @@ void DrawControlTabs(app::App &a, DrawState &st)
         { "Probe",      "##ddprobe",   &DrawProbeTab      },
         { "Stats",      "##ddstats",   &DrawStatsTab      },
         { "Limits",     "##ddlimits",  &DrawLimitsTab     },
+        { "History",    "##ddhistory", [](app::App &app, DrawState &) { DrawHistoryTab(app); } },
     };
 
     if (ImGui::BeginTabBar("##ddtabs"))

@@ -308,6 +308,7 @@ void EnsureConnection(app::App &a, PanelState &s)
         s.methods.dirty = true;
         s.history.clear();
         s.lastAttachedPid = pid;
+        ObserveOwnCalls(a.drawHistory.history, s.client);
     }
     if (pid != 0 && !s.client.IsConnected())
     {

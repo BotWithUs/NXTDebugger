@@ -302,6 +302,7 @@ struct PanelState
                        AnnotationValue,
                        AnnotationKeyHash>        annotations;
     DWORD                                        lastSubscribedPid = 0;
+    rpc::ListenerId                              listener          = rpc::kNoListener;
     bool                                         paused            = false;
     bool                                         autoScroll        = true;
     char                                         filter[64]        = {};
@@ -344,8 +345,6 @@ void OnPayload(PanelState &s, const uint8_t *data, uint32_t len)
 void EnsureSubscription(app::App &a, PanelState &s)
 {
     DWORD pid = a.tapConnectedPid;
-    if (pid == s.lastSubscribedPid && (pid == 0 || a.tap.IsConnected())) return;
-
     if (pid != s.lastSubscribedPid)
     {
         {
@@ -357,9 +356,10 @@ void EnsureSubscription(app::App &a, PanelState &s)
         }
         s.lastSubscribedPid = pid;
     }
-    if (pid != 0 && a.tap.IsConnected())
+    // A reconnect drops the listener, also when the pid stays the same.
+    if (pid != 0 && a.tap.StateOf(s.listener) == rpc::SubscriptionState::None)
     {
-        a.tap.Subscribe(kTopic,
+        s.listener = a.tap.Subscribe(kTopic,
             [&s](const uint8_t *data, uint32_t len) { OnPayload(s, data, len); });
     }
 }

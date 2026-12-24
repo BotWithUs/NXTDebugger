@@ -105,6 +105,14 @@ it; `wire/PROTOCOL.md` is the normative description.
   client and drives all nine `debug_draw_*` methods plus the four highlight
   helpers by hand. The store is **not** in shared memory and nothing about it
   moves `kProtocolVersion`; it is entirely additive over the pipe.
+- **Draw history.** The Debug Draw panel's History tab: a bounded list of the
+  `debug_draw_*` / `highlight_*` calls seen on `rpc.tap`, so a command set and
+  cleared between two polls of the store still shows. Subscribed while the panel
+  is open, collapsed or not. It is not a complete record, and "ours" is a best
+  match, because the tap does not name the calling client.
+- **Topic listener.** One callback on a broker topic. Several listeners share
+  one subscription on the wire (`rpc/TopicRegistry`); a reconnect drops them all
+  and each owner adds its own again.
 - **Draw store.** The agent-side set of retained draw commands, keyed on
   *(connection, caller's key)*. 512 commands, 64 text slots, 64 polyline
   slots. Setting the same key again **replaces** rather than appends — a key

@@ -44,22 +44,24 @@ void DrainEvents(App &a)
     }
 }
 
-// Match the shared TapClient's connection to the current SHM attach. The
-// per-panel topic subscriptions re-register themselves in their own
-// EnsureConnection helpers when the pid changes.
+// Match the shared TapClient's connection to the current SHM attach. A new
+// connection starts without listeners; each panel adds its own again.
 void UpdateTapConnection(App &a)
 {
-    DWORD pid = a.session.IsOpen() ? a.session.Pid() : 0;
-    if (pid == a.tapConnectedPid && (pid == 0 || a.tap.IsConnected())) return;
-    if (pid != a.tapConnectedPid)
+    a.tapConnectedPid = a.session.IsOpen() ? a.session.Pid() : 0;
+    a.tap.Maintain(a.tapConnectedPid, GetTickCount64());
+}
+
+bool IsPanelOpen(const App &a, const char *name)
+{
+    for (const Panel &p : a.panels)
     {
-        a.tap.Disconnect();
-        a.tapConnectedPid = pid;
+        if (std::strcmp(p.name, name) == 0)
+        {
+            return p.open;
+        }
     }
-    if (pid != 0 && !a.tap.IsConnected())
-    {
-        a.tap.Connect(pid);
-    }
+    return false;
 }
 
 void UpdateTickPulse(App &a)
@@ -261,6 +263,7 @@ void App::Init()
     ApplyDefaultVisibility(*this);
     gameval.Init();
     panels::RegisterLayerSettings(*this);
+    panels::ObserveOwnCalls(drawHistory.history, rpc);
     theme::Apply();
 }
 
@@ -268,6 +271,8 @@ void App::Update()
 {
     DrainEvents(*this);
     UpdateTapConnection(*this);
+    panels::UpdateDrawHistoryFeed(drawHistory, tap, tapConnectedPid,
+                                  IsPanelOpen(*this, "Debug Draw"));
     UpdateAgentFrame(*this);
     ctl::PumpControl(*this);
     UpdateTickPulse(*this);

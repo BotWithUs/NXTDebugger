@@ -222,6 +222,7 @@ struct PanelState
     std::mutex            queueMx;
     std::deque<TapEntry>  ring;             // FIFO; oldest at front
     DWORD                 lastSubscribedPid = 0;
+    rpc::ListenerId       listener          = rpc::kNoListener;
     bool                  paused          = false;
     bool                  autoScroll      = true;
     char                  filter[64]      = {};
@@ -258,8 +259,6 @@ std::string PrettyMultiLine(const std::vector<uint8_t> &bytes)
 void EnsureSubscription(app::App &a, PanelState &s)
 {
     DWORD pid = a.tapConnectedPid;
-    if (pid == s.lastSubscribedPid && (pid == 0 || a.tap.IsConnected())) return;
-
     if (pid != s.lastSubscribedPid)
     {
         {
@@ -271,9 +270,10 @@ void EnsureSubscription(app::App &a, PanelState &s)
         }
         s.lastSubscribedPid = pid;
     }
-    if (pid != 0 && a.tap.IsConnected())
+    // A reconnect drops the listener, also when the pid stays the same.
+    if (pid != 0 && a.tap.StateOf(s.listener) == rpc::SubscriptionState::None)
     {
-        a.tap.Subscribe("rpc.tap",
+        s.listener = a.tap.Subscribe("rpc.tap",
             [&s](const uint8_t *data, uint32_t len) { OnTap(s, data, len); });
     }
 }

@@ -220,6 +220,11 @@ CallStatus RpcClient::Call(const char *method,
         return s;
     };
 
+    if (sendObserver_)
+    {
+        sendObserver_(method, id, paramsMp, paramsLen);
+    }
+
     if (!WriteAllTimed(pipe_, reqBuf.data(), 4 + bodyLen, timeoutMs, ov))
     {
         DWORD err = GetLastError();
