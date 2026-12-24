@@ -23,22 +23,22 @@ enum EventType : uint32_t {
 
     // Session / login lifecycle
     kEventLoginStateChange   = 1,   // game state transitioned (10/20/30 etc.)
-    kEventTick               = 2,   // server tick advanced (600ms). Delta-detected
-                                    // against the client's server-tick counter, so it
+    kEventTick               = 2,   // server tick advanced (600ms). Pushed when
+                                    // Snapshot::serverTick changes, so it
                                     // fires once per real tick — NOT once per ~20ms
                                     // client logic step. See Snapshot::serverTick.
     kEventTokenRefreshFired  = 3,   // an OAuth token refresh was kicked off;
                                     // response not yet received
     kEventTokenRefreshed     = 4,   // new expiry observed — fresh access_token landed
                                     // (also fires on first-seen token at login)
-    kEventTokenRefreshFailed = 5,   // state_cookie stuck non-zero past deadline;
+    kEventTokenRefreshFailed = 5,   // a fired refresh had not completed by its deadline;
                                     // body-less (slot.bodyLen == 0)
 
     // Variables
-    kEventVarChange          = 10,  // a varp value changed (player_var_domain)
+    kEventVarChange          = 10,  // a varp value changed
     kEventVarbitChange       = 11,  // a varbit value changed (writer derives from varp+def)
-    kEventVarcChange         = 12,  // a varc value changed (client_var_domain)
-    kEventObjVarChange       = 13,  // a per-item obj var changed (inventory slot's ObjVarDomain)
+    kEventVarcChange         = 12,  // a varc value changed
+    kEventObjVarChange       = 13,  // a per-item obj var changed (item in an inventory slot)
 
     // Chat
     kEventChatMessage        = 20,
@@ -84,20 +84,19 @@ struct LoginStateChangeBody {
 };
 static_assert(sizeof(LoginStateChangeBody) <= kEventBodyMax);
 
-// Carries the client's server-tick counter, the same value the
+// Carries the server-tick counter, the same value the
 // snapshot publishes as Snapshot::serverTick — the event marks the edge, the
-// snapshot field answers "what is it right now". int32 matches the game's own
-// storage width for the counter.
+// snapshot field answers "what is it right now".
 struct TickBody {
     int32_t tick;
 };
 static_assert(sizeof(TickBody) <= kEventBodyMax);
 
-// Reused for both kEventVarChange (varp, player_var_domain) and
-// kEventVarcChange (varc, client_var_domain). The reader switches on the
+// Reused for both kEventVarChange (varp) and
+// kEventVarcChange (varc). The reader switches on the
 // EventSlot::type discriminator to decide which ID space `varpId` lives in
 // — the field name reflects the more common case and the wire shape is
-// identical for both domains.
+// identical for both.
 struct VarChangeBody {
     int32_t varpId;
     int32_t oldValue;
@@ -112,11 +111,11 @@ struct VarbitChangeBody {
 };
 static_assert(sizeof(VarbitChangeBody) <= kEventBodyMax);
 
-// Per-item obj-var change (kEventObjVarChange). Obj vars live in an
-// inventory slot's ObjVarDomain — a small hashmap of (varId -> int value)
-// carried by the item instance in that slot (augmentation XP, charges, etc.).
+// Per-item obj-var change (kEventObjVarChange). Obj vars are (varId, value)
+// pairs carried by the item instance in an inventory slot (augmentation XP,
+// charges, etc.).
 // Keyed by (invId, slot, varId); the consumer correlates the slot with the
-// snapshot's invItems[]. Value is read as int32 (same as the player domain).
+// snapshot's invItems[]. Values are int32, as for varps.
 struct ObjVarChangeBody {
     int32_t invId;
     int32_t slot;
@@ -174,7 +173,7 @@ static_assert(sizeof(WalkBody) <= kEventBodyMax);
 
 struct HitmarkBody {
     int32_t targetServerIndex;
-    int8_t  targetType;       // 0=player, 1=npc (matches game's EntityType discriminator subset)
+    int8_t  targetType;       // 0=player, 1=npc
     uint8_t _pad[3];
     int32_t hitmarkType;
     int32_t damage;
@@ -208,7 +207,7 @@ static_assert(sizeof(SpotAnimBody) <= kEventBodyMax);
 // keeping the wire shape and the consumer API aligned removes a translation
 // step in the bridge that converts EventSlot bytes into the Java event.
 //
-// One key-down as the game's input dispatcher received it. Key-up is NOT
+// One key-down as the game received it. Key-up is NOT
 // reported here and never will be as a flags bit: an older consumer ignores
 // byte 7 and would read a release as a press. A release gets its own type.
 struct KeyInputBody {
@@ -271,11 +270,11 @@ static_assert(offsetof(BreakStartedBody, fatigue) == 8, "BreakStartedBody fatigu
 static_assert(offsetof(BreakStartedBody, risk)    == 16, "BreakStartedBody risk offset");
 
 // Radio-group option select, observed as the client sends it. ifaceId /
-// componentId decode the component hash ((iface << 16) | comp). subId is the
+// componentId identify the component. subId is the
 // sub-component id, -1 when none. value is a component-derived secondary id
-// (-1 in practice for a plain select). opcode is the resolved ClientProt id,
-// which encodes which option (1..10) was chosen. All -1 sentinels arrive
-// sign-extended from the packet's 16-bit fields.
+// (-1 in practice for a plain select). opcode is a raw game value that differs
+// by which option (1..10) was chosen; the mapping is not part of this contract,
+// so do not hardcode it. -1 if unavailable.
 struct RadioGroupSelectBody {
     int32_t ifaceId;
     int32_t componentId;
