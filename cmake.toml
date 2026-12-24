@@ -381,3 +381,126 @@ compile-options = [
 [[test]]
 name = "layers"
 command = "$<TARGET_FILE:nxt_debugger_layer_tests>"
+
+# --- nxt_debugger_pipe_tests (ctest) ---
+# The control pipe's transport (src/ctl/PipeServer.cpp) with a real client on
+# the test's own per-pid pipe name, and nothing else linked.
+[target.nxt_debugger_pipe_tests]
+type = "executable"
+sources = [
+    "tests/PipeServerTests.cpp",
+    "src/ctl/PipeServer.cpp",
+    "src/log/Log.cpp",
+]
+headers = [
+    "tests/support/Check.h",
+    "tests/support/PipeIo.h",
+]
+compile-features = ["cxx_std_23"]
+include-directories = ["src", "tests"]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["advapi32"]
+
+[[test]]
+name = "pipe"
+command = "$<TARGET_FILE:nxt_debugger_pipe_tests>"
+
+# --- nxt_debugger_test_core ---
+# What the layer driver and the control commands need to run on a real app::App
+# without a window: no panels, no renderer and no App.cpp (its Update draws).
+# ImGui is on the include path only, for the one header src/ctl/Layers.cpp uses.
+[target.nxt_debugger_test_core]
+type = "static"
+sources = [
+    "src/app/AgentFrame.cpp",
+    "src/app/EntityName.cpp",
+    "src/attach/ProcessList.cpp",
+    "src/attach/Session.cpp",
+    "src/cache/CacheClient.cpp",
+    "src/cache/Json.cpp",
+    "src/cs2/Cs2Index.cpp",
+    "src/ctl/Control.cpp",
+    "src/ctl/JsonOut.cpp",
+    "src/ctl/LaunchOptions.cpp",
+    "src/ctl/Layers.cpp",
+    "src/ctl/MsgPackJson.cpp",
+    "src/ctl/PipeServer.cpp",
+    "src/ctl/Queries.cpp",
+    "src/ctl/SelfJson.cpp",
+    "src/ctl/Watch.cpp",
+    "src/gameval/GameVal.cpp",
+    "src/log/Log.cpp",
+    "src/overlay/Layers.cpp",
+    "src/overlay/LayerSync.cpp",
+    "src/rpc/DrawParams.cpp",
+    "src/rpc/RpcClient.cpp",
+    "src/rpc/TapClient.cpp",
+    "src/wire/CategoryName.cpp",
+    "src/wire/EventFormat.cpp",
+    "src/wire/EventReader.cpp",
+    "src/wire/SnapshotReader.cpp",
+    "wire/rpc/MsgPack.cpp",
+]
+compile-features = ["cxx_std_23"]
+include-directories = [
+    "src",
+    "tests",
+    "wire",
+    "${imgui_SOURCE_DIR}",
+]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+]
+private-compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["user32", "shell32", "advapi32", "shlwapi", "psapi"]
+
+# --- nxt_debugger_layersync_tests (ctest) ---
+# The overlay frame driver (src/overlay/LayerSync.cpp) against a fake agent the
+# test hosts for its own pid.
+[target.nxt_debugger_layersync_tests]
+type = "executable"
+sources = ["tests/LayerSyncTests.cpp"]
+headers = ["tests/support/FakeAgent.h", "tests/support/Harness.h"]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["nxt_debugger_test_core"]
+
+[[test]]
+name = "layersync"
+command = "$<TARGET_FILE:nxt_debugger_layersync_tests>"
+
+# --- nxt_debugger_control_tests (ctest) ---
+# Request dispatch (src/ctl/Control.cpp) through the real control pipe, on the
+# same fixture.
+[target.nxt_debugger_control_tests]
+type = "executable"
+sources = ["tests/ControlTests.cpp"]
+headers = ["tests/support/FakeAgent.h", "tests/support/Harness.h"]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["nxt_debugger_test_core"]
+# Second line of defence behind the tests' own deadline. cmkr has no test
+# property key and emits add_test after the targets, hence the deferred call.
+cmake-after = """
+cmake_language(DEFER CALL set_tests_properties pipe layersync control
+    PROPERTIES TIMEOUT 60)
+"""
+
+[[test]]
+name = "control"
+command = "$<TARGET_FILE:nxt_debugger_control_tests>"
