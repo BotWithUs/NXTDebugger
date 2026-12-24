@@ -64,6 +64,9 @@ bool EmitParams(const ParamBuilder &b, std::vector<uint8_t> &out);
 bool ReadStrInto(nxt::rpc::msgpack::Reader &r, std::string &out);
 
 // Generic one-line renderer of any msgpack value ("{count: 3, dropped: 0}").
+// Follows at most kMaxNesting open containers; a deeper one prints as
+// "<nested too deep>" and is skipped. Stops at the first value it cannot read,
+// which prints as "?".
 std::string ValueToText(nxt::rpc::msgpack::Reader &r);
 
 const char *StatusText(CallStatus s);

@@ -131,6 +131,7 @@ bool RpcClient::Connect(DWORD pid)
 
     pipe_       = p;
     pid_        = pid;
+    ++connectionSerial_;
     lastStatus_ = CallStatus::Ok;
     std::swprintf(lastErr_, 256, L"Connected to pipe pid=%lu", pid);
     log::LogInfo(lastErr_);
@@ -144,6 +145,7 @@ void RpcClient::Disconnect()
     {
         CloseHandle(pipe_);
         pipe_ = INVALID_HANDLE_VALUE;
+        ++connectionSerial_;
     }
     pid_ = 0;
     lastStatus_ = CallStatus::Disconnected;

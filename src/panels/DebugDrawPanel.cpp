@@ -1,3 +1,4 @@
+#include "DebugDrawLogic.h"
 #include "Panels.h"
 
 #include "app/App.h"
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // ===========================================================================
@@ -33,7 +35,8 @@
 //
 //   * `project` is a five-valued state, not a bool. Collapsing off_viewport,
 //     behind_camera and unavailable into "not resolved" throws away the reason,
-//     which is the thing a debugger is for. Each state gets its own colour.
+//     which is the thing a debugger is for. Each state gets its own colour
+//     (kProjectColors, checked at compile time).
 //   * `resolved: true` does not promise a paintable area. A zero-extent rect is
 //     legal (a distant footprint, and `text` by design), so the table flags
 //     zero extents separately from unresolved.
@@ -41,6 +44,7 @@
 //     not 0, for a command set with `ttl_ms: 0`. The column is labelled "ttl
 //     left" and -1 renders as "none", never as a negative millisecond count.
 //   * `debug_draw_set_batch` reports a cap hit as SUCCESS, carrying `dropped`
+//     (its own per-call tally, NOT debug_draw_stats' counter of that name)
 //     and only the FIRST error string; an envelope error means the store state
 //     is UNKNOWN, not clean. Both are surfaced, and an envelope error forces a
 //     re-list rather than leaving the table showing a state nobody verified.
@@ -169,12 +173,30 @@ bool ReadInt4(Reader &r, int64_t out[4])
 bool MatchRowString(const char *k, uint32_t n, Reader &r, DrawRow &out)
 {
     using nxt::rpc::msgpack::StrEq;
-    if (StrEq(k, n, "key"))     { return ReadStrInto(r, out.key); }
-    if (StrEq(k, n, "kind"))    { return ReadStrInto(r, out.kind); }
-    if (StrEq(k, n, "space"))   { return ReadStrInto(r, out.space); }
-    if (StrEq(k, n, "project")) { return ReadStrInto(r, out.project); }
-    if (StrEq(k, n, "font"))    { return ReadStrInto(r, out.font); }
-    if (StrEq(k, n, "text"))    { return ReadStrInto(r, out.text); }
+    if (StrEq(k, n, "key"))
+    {
+        return ReadStrInto(r, out.key);
+    }
+    if (StrEq(k, n, "kind"))
+    {
+        return ReadStrInto(r, out.kind);
+    }
+    if (StrEq(k, n, "space"))
+    {
+        return ReadStrInto(r, out.space);
+    }
+    if (StrEq(k, n, "project"))
+    {
+        return ReadStrInto(r, out.project);
+    }
+    if (StrEq(k, n, "font"))
+    {
+        return ReadStrInto(r, out.font);
+    }
+    if (StrEq(k, n, "text"))
+    {
+        return ReadStrInto(r, out.text);
+    }
     return false;
 }
 
@@ -183,17 +205,87 @@ bool MatchRowScalar(const char *k, uint32_t n, Reader &r, DrawRow &out, bool &is
     using nxt::rpc::msgpack::StrEq;
     isHit = true;
     int64_t v = 0;
-    if (StrEq(k, n, "plane"))     { if (!r.ReadInt(v)) { return false; } out.plane = v; return true; }
-    if (StrEq(k, n, "color"))     { if (!r.ReadInt(v)) { return false; } out.color = static_cast<uint32_t>(v); return true; }
-    if (StrEq(k, n, "thickness")) { if (!r.ReadInt(v)) { return false; } out.thickness = v; return true; }
-    if (StrEq(k, n, "z"))         { if (!r.ReadInt(v)) { return false; } out.z = v; return true; }
-    if (StrEq(k, n, "ttl_ms"))    { if (!r.ReadInt(v)) { return false; } out.ttlMs = v; return true; }
+    if (StrEq(k, n, "plane"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.plane = v;
+        return true;
+    }
+    if (StrEq(k, n, "color"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.color = static_cast<uint32_t>(v);
+        return true;
+    }
+    if (StrEq(k, n, "thickness"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.thickness = v;
+        return true;
+    }
+    if (StrEq(k, n, "z"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.z = v;
+        return true;
+    }
+    if (StrEq(k, n, "ttl_ms"))
+    {
+        if (!r.ReadInt(v))
+        {
+            return false;
+        }
+        out.ttlMs = v;
+        return true;
+    }
     bool b = false;
-    if (StrEq(k, n, "filled"))    { if (!r.ReadBool(b)) { return false; } out.isFilled = b; return true; }
-    if (StrEq(k, n, "closed"))    { if (!r.ReadBool(b)) { return false; } out.isClosed = b; return true; }
-    if (StrEq(k, n, "resolved"))  { if (!r.ReadBool(b)) { return false; } out.isResolved = b; return true; }
-    if (StrEq(k, n, "geom"))      { return ReadInt4(r, out.geom); }
-    if (StrEq(k, n, "rect"))      { return ReadInt4(r, out.rect); }
+    if (StrEq(k, n, "filled"))
+    {
+        if (!r.ReadBool(b))
+        {
+            return false;
+        }
+        out.isFilled = b;
+        return true;
+    }
+    if (StrEq(k, n, "closed"))
+    {
+        if (!r.ReadBool(b))
+        {
+            return false;
+        }
+        out.isClosed = b;
+        return true;
+    }
+    if (StrEq(k, n, "resolved"))
+    {
+        if (!r.ReadBool(b))
+        {
+            return false;
+        }
+        out.isResolved = b;
+        return true;
+    }
+    if (StrEq(k, n, "geom"))
+    {
+        return ReadInt4(r, out.geom);
+    }
+    if (StrEq(k, n, "rect"))
+    {
+        return ReadInt4(r, out.rect);
+    }
     isHit = false;
     return true;
 }
@@ -248,6 +340,15 @@ struct StylingForm
     bool  isFilled     = false;
 };
 
+// The Compose tab's default box, shared with the Probe tab so that the default
+// probe region covers what the default Compose draws. The margin takes in an
+// outline whose thickness straddles the edge.
+constexpr int kDefaultBoxX   = 60;
+constexpr int kDefaultBoxY   = 60;
+constexpr int kDefaultBoxW   = 160;
+constexpr int kDefaultBoxH   = 90;
+constexpr int kProbeMarginPx = 4;
+
 struct ComposeForm
 {
     char  key[64]      = "dbg-box";
@@ -257,8 +358,8 @@ struct ComposeForm
     // pointer and writes two ints; handing it the address of a scalar member
     // and letting it reach the next one is pointer arithmetic across distinct
     // members, which the struct layout is not required to make legal.
-    int   xy[2] = { 60, 60 };
-    int   wh[2] = { 160, 90 };
+    int   xy[2] = { kDefaultBoxX, kDefaultBoxY };
+    int   wh[2] = { kDefaultBoxW, kDefaultBoxH };
     int   p1[2] = { 40, 40 };
     int   p2[2] = { 220, 160 };
     int   iface = 1477, comp = 0;
@@ -272,14 +373,6 @@ struct ComposeForm
     int   value        = 1234;
     int   decimals     = 2;
     StylingForm style;
-};
-
-struct BatchForm
-{
-    int  itemCount    = 8;
-    int  strideX      = 24;
-    bool isCorrupting = false;
-    int  corruptIndex = 4;
 };
 
 struct HighlightForm
@@ -299,11 +392,12 @@ struct HighlightForm
 
 struct ProbeForm
 {
-    bool  isByKey    = true;
-    char  key[64]    = "dbg-box";
+    bool  isByKey    = false;
+    char  key[64]    = "";                  // by-key takes only a WORLD command
     int   inset      = 2;
-    int   xy[2] = { 0, 0 };
-    int   wh[2] = { 64, 64 };
+    int   xy[2] = { kDefaultBoxX - kProbeMarginPx, kDefaultBoxY - kProbeMarginPx };
+    int   wh[2] = { kDefaultBoxW + 2 * kProbeMarginPx,
+                    kDefaultBoxH + 2 * kProbeMarginPx };
     float colorRgba[4] = { 1.0f, 0.67f, 0.28f, 1.0f };
     int   sourceIdx  = 1;                  // 1 = overlay surface (cannot occlude)
 };
@@ -353,6 +447,9 @@ struct DrawState
     // render on zero frames) and is cleared only by the next batch, a
     // connection change, or the user.
     bool        didBatchAbort  = false;
+
+    // The connection the "clear every connection" dialog was opened for.
+    uint32_t    confirmSerial  = 0;
 
     ComposeForm   compose;
     BatchForm     batch;
@@ -654,7 +751,7 @@ uint32_t PolyPointCount(const char *s)
     return ParsePoints(s, scratch, 0, written) / 2u;
 }
 
-void AddComposeGeometry(const ComposeForm &f, int offsetX, ParamBuilder &p,
+void AddComposeGeometry(const ComposeForm &f, int64_t offsetX, ParamBuilder &p,
                         int32_t *pointBuf, uint32_t pointCap)
 {
     const char *kind = kKindNames[f.kindIdx];
@@ -688,7 +785,7 @@ void AddComposeGeometry(const ComposeForm &f, int offsetX, ParamBuilder &p,
     }
 }
 
-void BuildComposeParams(const ComposeForm &f, const char *key, int offsetX,
+void BuildComposeParams(const ComposeForm &f, const char *key, int64_t offsetX,
                         ParamBuilder &p, int32_t *pointBuf, uint32_t pointCap)
 {
     p.AddStr("key", key);
@@ -744,9 +841,10 @@ bool EncodeBatch(const ComposeForm &f, const BatchForm &b, std::vector<uint8_t> 
     w.WriteMapHeader(1);
     w.WriteCStr("items");
     w.WriteArrayHeader(static_cast<uint32_t>(b.itemCount));
+    const int corruptIndex = EffectiveCorruptIndex(b);
     for (int i = 0; i < b.itemCount; ++i)
     {
-        if (b.isCorrupting && i == b.corruptIndex)
+        if (b.isCorrupting && i == corruptIndex)
         {
             w.WriteInt(0);
             continue;
@@ -756,7 +854,8 @@ bool EncodeBatch(const ComposeForm &f, const BatchForm &b, std::vector<uint8_t> 
                       static_cast<int>(BatchKeyBudget(b.itemCount)), f.key, i);
         ParamBuilder item;
         int32_t      points[kPolySendInts];
-        BuildComposeParams(f, keyBuf, i * b.strideX, item, points, kPolySendInts);
+        const int64_t offsetX = BatchOffsetX(f.isWorld, i, b.stridePx, b.strideTiles);
+        BuildComposeParams(f, keyBuf, offsetX, item, points, kPolySendInts);
         w.WriteMapHeader(item.count);
         for (uint32_t j = 0; j < item.count; ++j)
         {
@@ -793,11 +892,11 @@ void SendBatch(app::App &a, DrawState &st)
     if (status == rpc::CallStatus::Ok)
     {
         Reader r(result.data(), result.size());
-        st.lastResult = ValueToText(r);
+        st.lastResult = BatchReplyToText(r);
         // A cap hit answers a NORMAL reply carrying `dropped` and only the
         // first error string, so a client that checks the envelope alone reads
         // a batch that drew nothing as a success. Both halves are shown; the
-        // amber is the reminder to read `dropped`.
+        // amber is the reminder to read the refused count.
         st.lastColor  = theme::kWarn;
     }
     else if (status == rpc::CallStatus::HandlerError)
@@ -885,9 +984,18 @@ void BuildHighlightParams(const HighlightForm &f, ParamBuilder &p)
     case 1:
         // Exactly one of npc / player / self — two is an error and none is an
         // error, because "which wins" is not a rule a caller can guess.
-        if (f.entityMode == 0)      { p.AddInt("npc", f.entityIndex); }
-        else if (f.entityMode == 1) { p.AddInt("player", f.entityIndex); }
-        else                        { p.AddBool("self", true); }
+        if (f.entityMode == 0)
+        {
+            p.AddInt("npc", f.entityIndex);
+        }
+        else if (f.entityMode == 1)
+        {
+            p.AddInt("player", f.entityIndex);
+        }
+        else
+        {
+            p.AddBool("self", true);
+        }
         p.AddInt("w", f.entityW);
         p.AddInt("h", f.entityH);
         p.AddInt("plane", f.plane);
@@ -932,13 +1040,46 @@ bool NeedsResolve(const DrawRow &row)
         || row.space == "world";
 }
 
-ImU32 ProjectColor(const std::string &project)
+struct ProjectStateColor
 {
-    if (project == "ok")            { return theme::kGood; }
-    if (project == "off_viewport")  { return theme::kWarn; }
-    if (project == "behind_camera") { return theme::kBad; }
-    if (project == "unavailable")   { return theme::kBad; }
-    return theme::kTextDim;         // "n/a" — nothing was projected
+    std::string_view name;
+    ImU32            color;
+};
+
+constexpr ProjectStateColor kProjectColors[] = {
+    { "ok",            theme::kGood    },
+    { "off_viewport",  theme::kWarn    },
+    { "behind_camera", theme::kInfo    },
+    { "unavailable",   theme::kBad     },
+    { "n/a",           theme::kTextDim },   // nothing was projected
+};
+
+consteval bool AreProjectColorsDistinct()
+{
+    for (const ProjectStateColor &a : kProjectColors)
+    {
+        for (const ProjectStateColor &b : kProjectColors)
+        {
+            if (&a != &b && a.color == b.color)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+static_assert(AreProjectColorsDistinct(), "two project states share a colour");
+
+ImU32 ProjectColor(std::string_view project)
+{
+    for (const ProjectStateColor &state : kProjectColors)
+    {
+        if (state.name == project)
+        {
+            return state.color;
+        }
+    }
+    return theme::kText;   // a state this build does not know
 }
 
 void TtlText(int64_t ttlMs, char *out, size_t cap)
@@ -1250,7 +1391,7 @@ void DrawHeaderCard(app::App &a, DrawState &st)
                   StatValue(st, "poly_slots_used"), kMaxPolySlots);
     BeginKeyLineColumn("##ddgauges", 3.0f);
     theme::KeyLine("side slots", gauge);
-    theme::KeyLine("dropped (cap hits)", StatValue(st, "dropped"));
+    theme::KeyLine(kStoreCapHitsLabel, StatValue(st, "dropped"));
     theme::KeyLine("resolve failures", StatValue(st, "resolve_failures"));
     ImGui::EndChild();
 
@@ -1354,6 +1495,75 @@ void DrawStoreTable(DrawState &st)
     ImGui::EndTable();
 }
 
+void SendClearAll(app::App &a, DrawState &st, const char *scope)
+{
+    ParamBuilder p;
+    p.AddStr("scope", scope);
+    std::vector<uint8_t> result;
+    CallAndReport(a, st, "debug_draw_clear_all", p, result);
+    st.forceRefresh = true;
+}
+
+constexpr const char *kClearEveryonePopup = "Clear every connection's drawings?";
+
+void DrawClearEveryoneConfirm(app::App &a, DrawState &st)
+{
+    if (!ImGui::BeginPopupModal(kClearEveryonePopup, nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        return;
+    }
+    // The question was asked about one client. After a reconnect or a re-attach
+    // the answer would apply to another, so it is withdrawn, not carried over.
+    if (st.confirmSerial != a.rpc.ConnectionSerial())
+    {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    ImGui::TextUnformatted("This removes what scripts and other tools have drawn, "
+                           "not only this panel's commands.");
+    ImGui::Spacing();
+    // Cancel is the default. ImGui only acts on Enter once its keyboard cursor is
+    // visible, which it is not after a mouse click, and it never closes a modal
+    // on Escape, so both are handled here.
+    const bool isEnterUnclaimed = !ImGui::GetIO().NavVisible
+                               && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+                                   || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    const bool isCancelKey = isEnterUnclaimed || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    if (ImGui::Button("Cancel") || isCancelKey)
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SetItemDefaultFocus();
+    ImGui::SameLine(0.0f, ImGui::GetFontSize() * 2.0f);
+    if (ImGui::Button("Clear every connection") && !isCancelKey)
+    {
+        SendClearAll(a, st, "all");
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// Set apart from "Clear all (mine)" by a gap and a red outline: this one takes
+// out other people's drawings, and the two labels are easy to confuse.
+void DrawClearEveryone(app::App &a, DrawState &st)
+{
+    ImGui::SameLine(0.0f, ImGui::GetFontSize() * 2.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, theme::kBad);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::kBad);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    const bool isPressed = ImGui::Button("Clear all (every connection)...");
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    if (isPressed)
+    {
+        st.confirmSerial = a.rpc.ConnectionSerial();
+        ImGui::OpenPopup(kClearEveryonePopup);
+    }
+    DrawClearEveryoneConfirm(a, st);
+}
+
 void DrawStoreActions(app::App &a, DrawState &st)
 {
     // Selection is the KEY, not a row index. The list is rebuilt several times
@@ -1386,21 +1596,9 @@ void DrawStoreActions(app::App &a, DrawState &st)
     ImGui::SameLine();
     if (ImGui::Button("Clear all (mine)"))
     {
-        ParamBuilder p;
-        p.AddStr("scope", "mine");
-        std::vector<uint8_t> result;
-        CallAndReport(a, st, "debug_draw_clear_all", p, result);
-        st.forceRefresh = true;
+        SendClearAll(a, st, "mine");
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Clear all (every connection)"))
-    {
-        ParamBuilder p;
-        p.AddStr("scope", "all");
-        std::vector<uint8_t> result;
-        CallAndReport(a, st, "debug_draw_clear_all", p, result);
-        st.forceRefresh = true;
-    }
+    DrawClearEveryone(a, st);
 }
 
 void DrawStoreCard(app::App &a, DrawState &st)
@@ -1470,6 +1668,10 @@ void DrawStylingForm(StylingForm &s)
         ImGui::SetTooltip("0 means \"until replaced, cleared, or my connection "
                           "closes\" — not permanent. Omitting it would default "
                           "to 3000ms; this panel always sends it.");
+    }
+    if (const char *hint = TtlHint(s.ttlMs))
+    {
+        Banner(theme::kWarn, hint);
     }
 }
 
@@ -1638,14 +1840,22 @@ void DrawBatchTab(app::App &a, DrawState &st)
     BatchForm &b = st.batch;
     theme::Subheading("Sends the Compose command N times, keys suffixed -0..N-1 "
                       "and each offset along x. At most 256 items per call.");
-    ImGui::SliderInt("items", &b.itemCount, 1, 300);
+    ImGui::SliderInt("items", &b.itemCount, 1, kMaxBatchSend);
+    ApplyBatchCountLimits(b);
     if (b.itemCount > static_cast<int>(kMaxBatchItems))
     {
         Banner(theme::kWarn,
                "Over 256: the handler returns BEFORE touching the store, so "
                "nothing is applied and the reply is an envelope error.");
     }
-    ImGui::SliderInt("x stride", &b.strideX, 0, 64);
+    if (st.compose.isWorld)
+    {
+        ImGui::SliderInt("x stride (tiles)", &b.strideTiles, 0, 64);
+    }
+    else
+    {
+        ImGui::SliderInt("x stride (px)", &b.stridePx, 0, 64);
+    }
 
     DrawBatchKeyBudget(st, b.itemCount);
 
@@ -1653,13 +1863,25 @@ void DrawBatchTab(app::App &a, DrawState &st)
     if (ImGui::CollapsingHeader("Fault injection"))
     {
         ImGui::Checkbox("corrupt one item", &b.isCorrupting);
-        ImGui::SliderInt("at index", &b.corruptIndex, 0, b.itemCount - 1);
+        int corruptIndex = EffectiveCorruptIndex(b);
+        if (ImGui::SliderInt("at index", &corruptIndex, 0, b.itemCount - 1))
+        {
+            b.corruptIndex = ClampCorruptIndex(corruptIndex, b.itemCount);
+        }
         Banner(theme::kTextDim,
                "Writes an integer where the handler expects a map. Every item "
                "BEFORE it is already applied; reading stops there, the call "
                "errors, and the tally it had accumulated dies with it. This is "
                "the one wire behaviour a consumer is most likely to get wrong, "
                "and nothing else in the tree reproduces it on demand.");
+    }
+    // Outside the header: the corruption still applies while it is collapsed.
+    if (b.isCorrupting)
+    {
+        char note[64];
+        std::snprintf(note, sizeof(note), "Item %d of 0..%d will be corrupted.",
+                      EffectiveCorruptIndex(b), b.itemCount - 1);
+        Banner(theme::kWarn, note);
     }
 
     ImGui::Spacing();
@@ -1680,7 +1902,9 @@ void DrawBatchTab(app::App &a, DrawState &st)
     Banner(theme::kTextDim,
            "A per-item validation failure is NOT an envelope error: it answers "
            "a normal reply carrying count, dropped and the FIRST error string "
-           "only. Read both.");
+           "only. Read both. That dropped is the number of items refused in "
+           "this batch, for any reason; the store cap hits in the header are a "
+           "separate, store-wide counter.");
 }
 
 // ---------------------------------------------------------------------------
@@ -1805,11 +2029,19 @@ void DrawProbeRegionForm(ProbeForm &f)
                           "actually put it. The key must name a WORLD command "
                           "this connection owns that is currently resolved — "
                           "anything else errors by name.");
+        if (f.key[0] == '\0')
+        {
+            Banner(theme::kWarn, "Type a key to enable the probe: a blank key "
+                                 "names no command, so nothing would say where "
+                                 "to look.");
+        }
         return;
     }
     ImGui::InputInt2("x,y", f.xy);
     ImGui::InputInt2("w,h", f.wh);
-    theme::Subheading("Client-space pixels. w and h must be 1..4096.");
+    theme::Subheading("Client-space pixels. w and h must be 1..4096. The default "
+                      "region covers the Compose tab's default box: send that "
+                      "first, then probe before its ttl_ms runs out.");
 }
 
 void SendProbe(app::App &a, DrawState &st)
@@ -1854,7 +2086,8 @@ void DrawProbeTab(app::App &a, DrawState &st)
     ImGui::PopStyleColor();
 
     ImGui::Spacing();
-    if (!a.rpc.IsConnected())
+    const bool canSend = a.rpc.IsConnected() && !(f.isByKey && f.key[0] == '\0');
+    if (!canSend)
     {
         ImGui::BeginDisabled();
     }
@@ -1862,7 +2095,7 @@ void DrawProbeTab(app::App &a, DrawState &st)
     {
         SendProbe(a, st);
     }
-    if (!a.rpc.IsConnected())
+    if (!canSend)
     {
         ImGui::EndDisabled();
     }
@@ -1891,7 +2124,7 @@ void DrawStatsTab(app::App &a, DrawState &st)
     BeginKeyLineColumn("##ddstatcol", 0.0f);
     for (const auto &kv : st.stats)
     {
-        theme::KeyLine(kv.first.c_str(), kv.second.c_str());
+        theme::KeyLine(StatLabel(kv.first).c_str(), kv.second.c_str());
     }
     ImGui::EndChild();
 }
@@ -1936,10 +2169,14 @@ void DrawLimitsTab(app::App &, DrawState &)
                       "hand back: a point behind the camera projects to "
                       "INT32_MIN and is refused rather than clamped.");
     theme::AccentRule();
-    theme::KeyLine("a key longer than 47 bytes", "errors WITHOUT incrementing dropped");
-    theme::Subheading("So does an out-of-range coordinate and a malformed "
-                      "command: they are rejected before the store is touched. "
-                      "Do not use the dropped counter to detect them.");
+    theme::KeyLine("a key longer than 47 bytes", "error, not a store cap hit");
+    theme::Subheading("The same goes for an out-of-range coordinate and a "
+                      "malformed command: they are rejected before the store "
+                      "is touched, so debug_draw_stats.dropped (store cap hits) "
+                      "does not move. Do not use it to detect them. In a batch, "
+                      "a bad key or coordinate does count in the reply's own "
+                      "dropped (items refused); a malformed item aborts the "
+                      "call, but the items before it are already applied.");
     ImGui::EndChild();
 }
 
