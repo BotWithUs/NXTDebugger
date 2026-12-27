@@ -8,10 +8,12 @@ and renders them live — entities, interfaces, inventory, variables, script
 context, and the raw event tail. It is an **observer**: it decodes what the
 agent publishes, issues query RPCs, and never acts in the game on its own.
 
-Three parts of the window can do more than read, and only when you use them:
+Three parts of the window can do more than read, and only when you turn them on
+or use them:
 
 - the **Layers** and **Debug Draw** panels draw on the agent's in-game overlay.
-  Layers touches only its own draws. Debug Draw drives every `debug_draw_*` and
+  Layers touches only its own draws, but the layers you enable are saved and
+  draw again on the next attach. Debug Draw drives every `debug_draw_*` and
   `highlight_*` method by hand, including clearing the whole store and turning
   drawing off for everyone;
 - the **Session** panel has a button that calls `trigger_token_refresh`;
@@ -218,7 +220,9 @@ in the game itself, one toggle per layer: NPCs, Players, Self, Scene objects
   nothing to draw.
 
 Settings persist in `%LOCALAPPDATA%\NXTDebugger\imgui.ini` under
-`[NXTDebugger][Layers]`.
+`[NXTDebugger][Layers]`, including which layers are on: an enabled layer draws
+again on the next attach, even with the panel closed. A `--hidden` instance does
+not load them and starts with every layer off.
 
 ### Command line
 
@@ -255,9 +259,10 @@ layers (`layers`), which only draw.
   frame, because that thread owns the single synchronous `App::rpc`. A request
   therefore never races a panel's RPC. A minimized or hidden window still
   services the pipe at about 60 Hz.
-- **Agent pipe slots.** An attached debugger holds two of the agent's four pipe
-  slots, `App::rpc` and `App::tap`, exactly as the GUI does. Opening the RPC
-  console panel takes a third. The control pipe adds none.
+- **Agent pipe slots.** The agent accepts a limited number of pipe connections.
+  An attached debugger holds two of them, `App::rpc` and `App::tap`, exactly as
+  the GUI does. Opening the RPC console panel takes a third. The control pipe
+  adds none.
 
 ### nxtdbgctl.exe
 
@@ -279,15 +284,19 @@ pairs. The value is parsed as JSON when it parses, else taken as a string, so
 ### Commands
 
 The commands that read the agent (`scene`, `tree`, `comp`, `vars`, `rpc`) answer
-`{"ok": false, "error": "not attached"}` when no session is bound. The rest,
-`gameval`, `cache`, `cs2` and `xref` among them, work without a client.
+`{"ok": false, "error": "not attached"}` when no session is bound. `vars` is not
+a reliable test for a session: it asks the agent only when it has something to
+read there. With no ids, or only varbits whose definition the cache cannot give
+(for example because it is not open), it answers `ok: true` either way. Use
+`attached` in `status` instead. The remaining commands, `gameval`, `cache`, `cs2`
+and `xref` among them, work without a client.
 
 | command | arguments | returns |
 |---|---|---|
 | `status` | none | `attached`, `pid`, `debugger_pid`, `protocol_version` (the agent's) and `debugger_protocol`, `attach_pending` / `attach_status` / `attach_error`. When attached it adds `game_state`, `server_tick`, `game_cycle`, `publish_seq`, `root_iface`, `player` (`tile_x`, `tile_y`, `plane`, `animation`, ...; `null` unless the frame has a local player: game state 30 and own index >= 0) and `open_ifaces` (`[{id, name}]`). Also `rpc` connection state, `logs` heads and drops, `cache_open`, and the `ctl` pipe names. |
 | `scene` | none | one snapshot frame for fight logging: `server_tick`, `game_cycle`, `self` (position, `anim`, `spot_anim`, `target`, boosted `constitution` and `prayer`), `npcs[]` and `projectiles[]`. Without a local player `self` is `null` and the lists are left out. |
 | `tree` | `iface`, `comp?` (root, default 0) | `get_interface_tree`, decoded: `nodes[]` with `index`, `hash` (`iface<<16 \| comp`), every field the agent sends (such as `iface comp sub type category x y w h text hidden sprite_id item_id item_amount triggers`, and the visibility and scroll keys of `PROTOCOL.md` section 5.1), plus `category_name`, `gameval` and `item_name` (the last only when the cache is open). |
-| `comp` | `iface`, `comp`, `sub?` | one component, same shape without `index`. With `sub` it is picked from the tree, because `get_component` cannot address a dynamic child. |
+| `comp` | `iface`, `comp`, `sub?` | one component, in the same shape. Without `sub` it has no `index`. With `sub` it is picked from the tree, because `get_component` cannot address a dynamic child, and keeps its `index` there. |
 | `vars` | any of `varp`, `varbit`, `varc`, `varcstr` (an int or a list) | `{id, value, found, name}` rows per kind. Varbits are decoded from the backing varp with the cache definition (`source: "varp"`), else they fall back to the last ring event (`"event"`), else `null` (`"none"`); they carry `source` instead of `found`. The agent has no varbit read. `varcstr` rows have no `name`. |
 | `watch` | any of `varp`, `varbit`, `varc`, `varcstr`, `iface`; `var_interval_ms?` (100), `iface_interval_ms?` (300), `geometry?` (also diff x/y/w/h), `replace?` | `watching`, the watch set with baseline values, plus `cursor` (the change-log head, to pass as `since`). Watches are polled from the frame loop; 0 ms means every frame, 60000 is the longest interval. |
 | `unwatch` | the same lists, or `all: true` | the remaining watch set |
