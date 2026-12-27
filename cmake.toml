@@ -3,7 +3,7 @@
 # Add a source file under src/ and re-run `cmake -B build` so the glob refreshes.
 
 [cmake]
-version = "3.20"
+version = "3.26"   # cmake -E copy_directory_if_different
 
 [project]
 name = "NXTDebugger"
