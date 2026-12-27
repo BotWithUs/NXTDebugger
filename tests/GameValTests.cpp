@@ -1,6 +1,9 @@
 // Loads the bundled resources/gameval tables, the copy beside this exe that the
 // debugger itself would read, through the real GameVal class.
 //
+// This checks that the tables load and are the right files. It does not show
+// that they are current: an older table that is complete can still pass.
+//
 // The names below come from the current game cache. When a regenerated table
 // moves one of them, check the new value against the game and update it here.
 #include "gameval/GameVal.h"
@@ -43,19 +46,48 @@ GameVal LoadedGameVal()
     return g;
 }
 
-// The "count" a table file declares; -1 when the file or the field is missing.
-long long DeclaredCount(const std::string &table)
+// The text of a table file; empty when it is missing.
+std::string TableText(const std::string &table)
 {
     char        exe[MAX_PATH] = {};
     const DWORD n             = GetModuleFileNameA(nullptr, exe, MAX_PATH);
     std::string dir(exe, n);
     dir.resize(dir.find_last_of('\\') + 1);
     std::ifstream     f(dir + "resources\\gameval\\" + table + ".json", std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    constexpr char    kKey[] = "\"count\":";
-    const size_t      at     = text.find(kKey);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// The "count" a table declares; -1 when the field is missing.
+long long DeclaredCount(const std::string &text)
+{
+    constexpr char kKey[] = "\"count\":";
+    const size_t   at     = text.find(kKey);
     return at == std::string::npos ? -1
                                    : std::strtoll(text.c_str() + at + std::strlen(kKey), nullptr, 10);
+}
+
+// The "type" a table declares; empty when the field is missing.
+std::string DeclaredType(const std::string &text)
+{
+    constexpr char kKey[] = "\"type\": \"";
+    const size_t   at     = text.find(kKey);
+    if (at == std::string::npos)
+    {
+        return {};
+    }
+    const size_t begin = at + std::strlen(kKey);
+    return text.substr(begin, text.find('"', begin) - begin);
+}
+
+// Checks that the file holds the table it is named after, so one table copied
+// over another fails, and returns the entry count it declares.
+long long CheckTableHeader(const char *file)
+{
+    const std::string text     = TableText(file);
+    const long long   declared = DeclaredCount(text);
+    test::CheckStr((std::string("  type: ") + file).c_str(), DeclaredType(text).c_str(), file);
+    test::CheckTrue((std::string("  has entries: ") + file).c_str(), declared > 0);
+    return declared;
 }
 
 void CheckName(const char *what, const char *got, const char *want)
@@ -70,15 +102,13 @@ void TestEveryEntryLoads()
     {
         std::vector<int> ids;
         g.ListIds(t.kind, ids);
-        const long long declared = DeclaredCount(t.file);
-        test::CheckTrue((std::string("  has entries: ") + t.file).c_str(), declared > 0);
+        const long long declared = CheckTableHeader(t.file);
         test::CheckEq((std::string("  entries loaded: ") + t.file).c_str(),
                       static_cast<long long>(ids.size()), declared);
     }
     // Every component name is INTERFACE__COMPONENT, so "__" matches them all.
     std::vector<GameVal::Match> none;
-    const long long declared = DeclaredCount("component");
-    test::CheckTrue("  has entries: component", declared > 0);
+    const long long declared = CheckTableHeader("component");
     test::CheckEq("  entries loaded: component",
                   static_cast<long long>(g.Search("component", "__", false, 0, none)), declared);
 }
