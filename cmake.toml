@@ -7,7 +7,7 @@ version = "3.20"
 
 [project]
 name = "NXTDebugger"
-version = "0.1.0"
+version = "3.25.1"
 languages = ["CXX"]
 description = "Standalone Win32 observer for the BotWithUs agent wire surface"
 
