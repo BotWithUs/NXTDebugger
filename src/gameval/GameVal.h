@@ -16,8 +16,10 @@ namespace nxtdbg::gameval
 // first lookup, so the multi-MB tables (loc/component/model) cost nothing until
 // browsed.
 //
-// Source: RS3 beta cache (build 947/948). Live ids match for the overwhelming
-// majority of content; very recent additions may be unlabeled (returns nullptr).
+// Source: the live RS3 cache, through tools/update_gameval.py (README, "Name
+// tables"). Content added to the game since the last regeneration has no name
+// here (nullptr), and a component id can carry a neighbour's old name when its
+// interface has changed.
 class GameVal
 {
 public:

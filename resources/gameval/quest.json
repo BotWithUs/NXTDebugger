@@ -1,7 +1,7 @@
 {
   "archive": 41,
   "type": "quest",
-  "count": 531,
+  "count": 538,
   "entries": {
     "0": "CABINFEVER",
     "1": "TOWER_OF_LIFE",
@@ -533,6 +533,13 @@
     "527": "QUEST_WENDLE_SANGUINE",
     "528": "QUEST_CRAB",
     "529": "QUEST_WIZARD_CHILD",
-    "530": "QUEST_EASTER26"
+    "530": "QUEST_EASTER26",
+    "531": "QUEST_WENDLE_SECRETS",
+    "532": "QUEST_CONSTRUCTION_TUTORIAL",
+    "533": "QUEST_WENDLE_HERALDS",
+    "534": "QUEST_HALLOWEEN26",
+    "535": "QUEST_TUT6",
+    "536": "QUEST_ARCHAEOLOGY_TUTORIAL",
+    "537": "QUEST_XMAS26"
   }
 }

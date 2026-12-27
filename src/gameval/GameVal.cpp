@@ -84,7 +84,7 @@ GameVal::Table &GameVal::LoadType(const std::string &gamevalType)
     {
         return t;   // file absent — leave the table empty (no name, same as before)
     }
-    // Defensive: strip a UTF-8 BOM if one slipped in (the Python dump writes none).
+    // Defensive: strip a UTF-8 BOM if one slipped in (tools/update_gameval.py writes none).
     if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF &&
         static_cast<unsigned char>(content[1]) == 0xBB &&
         static_cast<unsigned char>(content[2]) == 0xBF)
