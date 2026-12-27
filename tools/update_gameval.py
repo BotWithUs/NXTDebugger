@@ -19,6 +19,9 @@ from pathlib import Path
 
 RESOURCES = Path(__file__).resolve().parent.parent / "resources" / "gameval"
 PLAYER_DOMAIN = 0
+# Entries whose name is empty in the cache itself. Any other empty name means a
+# bad dump; add an id here only after checking it against the cache.
+UNNAMED_IN_CACHE = {("category", 5189)}
 
 
 def load_group(path):
@@ -27,6 +30,9 @@ def load_group(path):
     if not entries or len(entries) != group["count"]:
         sys.exit(f"{path.name}: count says {group['count']}, found {len(entries)} entries")
     for entry_id, name in entries.items():
+        # A lone '_' is a varbit marker with no name behind it.
+        if name in ("", "_") and (path.stem, entry_id) not in UNNAMED_IN_CACHE:
+            sys.exit(f"{path.name}: id {entry_id} has an empty name")
         # GameVal.cpp scans the file by hand and reads plain ASCII names only.
         if any(not " " <= c <= "~" or c in '"\\' for c in name):
             sys.exit(f"{path.name}: id {entry_id} has a name GameVal cannot scan: {name!r}")
@@ -69,6 +75,8 @@ def main():
     bundled = {path.stem for path in RESOURCES.glob("*.json")}
     tables = {path.stem: load_group(path) for path in sorted(dump_dir.glob("*.json"))}
 
+    if "var_player" not in tables:
+        sys.exit(f"{dump_dir}: no var_player.json, is this a gameval dump?")
     archive, entries = tables["var_player"]
     variables, varbits = split_player_varbits(entries, varbits_path)
     tables["var_player"] = (archive, variables)
