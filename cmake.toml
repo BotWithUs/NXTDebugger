@@ -3,11 +3,11 @@
 # Add a source file under src/ and re-run `cmake -B build` so the glob refreshes.
 
 [cmake]
-version = "3.20"
+version = "3.26"   # cmake -E copy_directory_if_different
 
 [project]
 name = "NXTDebugger"
-version = "0.1.0"
+version = "3.25.1"
 languages = ["CXX"]
 description = "Standalone Win32 observer for the BotWithUs agent wire surface"
 
@@ -279,13 +279,15 @@ set_source_files_properties(${_msgpack_src} PROPERTIES COMPILE_OPTIONS "/WX-")
 
 # Ship the bundled gameval id->name tables next to the exe. The GameVal module
 # resolves resources/gameval/ relative to the running exe (GetModuleFileNameW),
-# so they must sit beside nxt_debugger.exe. First resource-bundling step in this
-# project — mirrors the "NXTCache.dll lives next to the exe" convention.
-add_custom_command(TARGET nxt_debugger POST_BUILD
+# so they must sit beside nxt_debugger.exe, like NXTCache.dll. A target of its
+# own rather than a POST_BUILD step: that only runs when the exe relinks, so a
+# regenerated table alone would leave the old copy in place.
+add_custom_target(nxt_debugger_resources
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             ${CMAKE_CURRENT_SOURCE_DIR}/resources
             $<TARGET_FILE_DIR:nxt_debugger>/resources
     COMMENT "Copying resources/ next to nxt_debugger.exe")
+add_dependencies(nxt_debugger nxt_debugger_resources)
 """
 
 # --- nxtdbgctl.exe ---
@@ -440,6 +442,36 @@ link-libraries = ["advapi32"]
 [[test]]
 name = "pipe"
 command = "$<TARGET_FILE:nxt_debugger_pipe_tests>"
+
+# --- nxt_debugger_gameval_tests (ctest) ---
+# The bundled name tables through the real loader (src/gameval/GameVal.cpp).
+# Reads the resources/ copy beside the exe, the one nxt_debugger.exe reads.
+[target.nxt_debugger_gameval_tests]
+type = "executable"
+sources = [
+    "tests/GameValTests.cpp",
+    "src/gameval/GameVal.cpp",
+    "src/log/Log.cpp",
+]
+headers = ["tests/support/Check.h"]
+compile-features = ["cxx_std_23"]
+include-directories = ["src", "tests"]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+cmake-after = """
+add_dependencies(nxt_debugger_gameval_tests nxt_debugger_resources)
+"""
+
+[[test]]
+name = "gameval"
+command = "$<TARGET_FILE:nxt_debugger_gameval_tests>"
 
 # --- nxt_debugger_test_core ---
 # What the layer driver and the control commands need to run on a real app::App

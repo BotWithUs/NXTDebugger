@@ -76,7 +76,7 @@ const char *LookupIfaceName(int32_t id)
     return nullptr;
 }
 
-// Prefer the bundled gameval interface name (1870 entries) and fall back to the
+// Prefer the bundled gameval interface name and fall back to the
 // curated short table above only when gameval has no entry for this id.
 const char *IfaceName(app::App &a, int32_t id)
 {
@@ -805,8 +805,8 @@ void BuildNodeLabel(app::App &a, const Comp &c, int32_t kids, char *out, size_t 
         std::snprintf(ident, sizeof(ident), "comp %d", c.comp);
     }
     // Component symbolic name from the bundled gameval table. component.json is
-    // keyed by (iface<<16)|comp; from the beta cache (build 947/948), so very
-    // recent components may be unnamed.
+    // keyed by (iface<<16)|comp; components newer than the bundled table are
+    // unnamed.
     char name[80] = {};
     if (const char *gv = a.gameval.ComponentName(c.iface, c.comp))
     {
