@@ -141,6 +141,15 @@ public:
     // being valid msgpack; this is a raw memcpy with overflow tracking.
     void WriteRaw(const uint8_t* bytes, uint32_t len) noexcept;
 
+    // Write a bin value: bin8 up to 255 bytes, bin16 up to 65535, else bin32.
+    // Same overflow contract as WriteString: a header or payload that does not
+    // fit marks the writer failed and nothing is written past the capacity.
+    void WriteBin(const uint8_t* bytes, uint32_t len) noexcept;
+
+    // Bytes still free before the capacity; 0 once the writer has overflowed.
+    // Lets a handler size a large value against the budget it actually has.
+    size_t Remaining() const noexcept { return m_overflow ? 0 : m_cap - m_pos; }
+
     bool   Overflowed() const noexcept { return m_overflow; }
     size_t BytesWritten() const noexcept { return m_pos; }
     uint8_t* Data() const noexcept { return m_buf; }

@@ -45,6 +45,10 @@ public:
     bool  IsConnected() const { return pipe_ != INVALID_HANDLE_VALUE; }
     DWORD Pid()         const { return pid_; }
 
+    // Changes whenever a connection is made or lost. A drop and reconnect can
+    // both happen between two draws of a panel, so IsConnected() cannot show it.
+    uint32_t ConnectionSerial() const { return connectionSerial_; }
+
     // Last connect / call status — drives the status pill in the UI.
     CallStatus     LastStatus()  const { return lastStatus_; }
     const wchar_t *LastError()   const { return lastErr_; }
@@ -64,6 +68,7 @@ private:
     HANDLE     pipe_       = INVALID_HANDLE_VALUE;
     DWORD      pid_        = 0;
     int64_t    nextId_     = 1;
+    uint32_t   connectionSerial_ = 0;
     CallStatus lastStatus_ = CallStatus::Disconnected;
     wchar_t    lastErr_[256]{};
 };

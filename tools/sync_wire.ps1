@@ -51,7 +51,8 @@ $wireFiles = @(
     'ipc/Events.h',
     'ipc/WireCategory.h',
     'rpc/MsgPack.h',
-    'rpc/MsgPack.cpp'
+    'rpc/MsgPack.cpp',
+    'rpc/Methods.inc'
 )
 
 $repoRoot = Split-Path -Parent $PSScriptRoot

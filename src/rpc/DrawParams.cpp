@@ -7,6 +7,7 @@
 namespace nxtdbg::rpc
 {
 
+using nxt::rpc::msgpack::kMaxNesting;
 using nxt::rpc::msgpack::Reader;
 using nxt::rpc::msgpack::Type;
 using nxt::rpc::msgpack::Writer;
@@ -17,29 +18,48 @@ namespace
 constexpr uint32_t kMaxParamEntries = 32;
 constexpr size_t   kParamsBufBytes  = 8192;
 
-std::string ArrayToText(Reader &r)
+// Each of these appends one value as text and returns false once the reader can
+// no longer be trusted to sit on the next one, which ends every enclosing walk.
+// `depth` counts the containers already open, as Reader::SkipValue does.
+bool AppendValue(Reader &r, uint32_t depth, std::string &out);
+
+bool AppendUnreadable(std::string &out)
+{
+    out.push_back('?');
+    return false;
+}
+
+bool AppendArray(Reader &r, uint32_t depth, std::string &out)
 {
     uint32_t n = 0;
-    r.ReadArrayHeader(n);
-    std::string out = "[";
-    for (uint32_t i = 0; i < n; ++i)
+    if (!r.ReadArrayHeader(n))
+    {
+        return AppendUnreadable(out);
+    }
+    bool isInStep = true;
+    out.push_back('[');
+    for (uint32_t i = 0; i < n && isInStep; ++i)
     {
         if (i != 0)
         {
             out.append(", ");
         }
-        out.append(ValueToText(r));
+        isInStep = AppendValue(r, depth + 1, out);
     }
     out.push_back(']');
-    return out;
+    return isInStep;
 }
 
-std::string MapToText(Reader &r)
+bool AppendMap(Reader &r, uint32_t depth, std::string &out)
 {
     uint32_t n = 0;
-    r.ReadMapHeader(n);
-    std::string out = "{";
-    for (uint32_t i = 0; i < n; ++i)
+    if (!r.ReadMapHeader(n))
+    {
+        return AppendUnreadable(out);
+    }
+    bool isInStep = true;
+    out.push_back('{');
+    for (uint32_t i = 0; i < n && isInStep; ++i)
     {
         if (i != 0)
         {
@@ -49,15 +69,90 @@ std::string MapToText(Reader &r)
         uint32_t    kn = 0;
         if (!r.ReadString(k, kn))
         {
-            out.append("<bad key>}");
-            return out;
+            out.append("<bad key>");
+            isInStep = false;
+            break;
         }
         out.append(k, kn);
         out.append(": ");
-        out.append(ValueToText(r));
+        isInStep = AppendValue(r, depth + 1, out);
     }
     out.push_back('}');
-    return out;
+    return isInStep;
+}
+
+bool AppendContainer(Reader &r, uint32_t depth, std::string &out)
+{
+    if (depth >= kMaxNesting)
+    {
+        out.append("<nested too deep>");
+        return r.SkipValue();
+    }
+    // EVERY successful reply on this surface is a map -- {key},
+    // {count, dropped, error}, {removed}, {removed, scope}, {enabled}, and the
+    // whole of the probe's result. Leaving maps to the "?" fallback once made the
+    // panel look healthy in exactly the case where it was not.
+    return (r.Peek() == Type::Map) ? AppendMap(r, depth, out) : AppendArray(r, depth, out);
+}
+
+bool AppendInt(Reader &r, std::string &out)
+{
+    const size_t before = r.Pos();
+    out.append(ReadIntText(r));
+    return r.Pos() != before;
+}
+
+bool AppendFloat(Reader &r, std::string &out)
+{
+    double v = 0.0;
+    if (!r.ReadDouble(v))
+    {
+        return AppendUnreadable(out);
+    }
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%g", v);
+    out.append(buf);
+    return true;
+}
+
+bool AppendString(Reader &r, std::string &out)
+{
+    std::string s;
+    if (!ReadStrInto(r, s))
+    {
+        return AppendUnreadable(out);
+    }
+    out.append(s);
+    return true;
+}
+
+bool AppendValue(Reader &r, uint32_t depth, std::string &out)
+{
+    switch (r.Peek())
+    {
+    case Type::Nil:
+        out.append("nil");
+        return r.ReadNil();
+    case Type::Bool:
+    {
+        bool v = false;
+        const bool isRead = r.ReadBool(v);
+        out.append(v ? "true" : "false");
+        return isRead;
+    }
+    case Type::Int:
+        return AppendInt(r, out);
+    case Type::Str:
+        return AppendString(r, out);
+    case Type::Float:
+        return AppendFloat(r, out);
+    case Type::Array:
+    case Type::Map:
+        return AppendContainer(r, depth, out);
+    default:   // a bin value, or nothing readable at all
+        out.push_back('?');
+        return r.SkipValue();
+    }
 }
 
 }   // namespace
@@ -158,46 +253,9 @@ bool ReadStrInto(Reader &r, std::string &out)
 
 std::string ValueToText(Reader &r)
 {
-    char buf[64];
-    switch (r.Peek())
-    {
-    case Type::Nil:
-        r.ReadNil();
-        return "nil";
-    case Type::Bool:
-    {
-        bool v = false;
-        r.ReadBool(v);
-        return v ? "true" : "false";
-    }
-    case Type::Int:
-        return ReadIntText(r);
-    case Type::Str:
-    {
-        std::string s;
-        ReadStrInto(r, s);
-        return s;
-    }
-    case Type::Float:
-    {
-        double v = 0.0;
-        r.ReadDouble(v);
-        std::snprintf(buf, sizeof(buf), "%g", v);
-        return buf;
-    }
-    case Type::Array:
-        return ArrayToText(r);
-    // EVERY successful reply on this surface is a map -- {key},
-    // {count, dropped, error}, {removed}, {removed, scope}, {enabled}, and the
-    // whole of the probe's result. Falling into `default` here rendered all of
-    // them as "?" while error replies, which are plain strings, read fine: the
-    // panel looked healthy in exactly the case where it was not.
-    case Type::Map:
-        return MapToText(r);
-    default:
-        r.SkipValue();
-        return "?";
-    }
+    std::string out;
+    AppendValue(r, 0, out);
+    return out;
 }
 
 const char *StatusText(CallStatus s)

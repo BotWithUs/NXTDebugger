@@ -481,6 +481,13 @@ void Writer::WriteRaw(const uint8_t* bytes, uint32_t len) noexcept {
     m_pos += len;
 }
 
+void Writer::WriteBin(const uint8_t* bytes, uint32_t len) noexcept {
+    if (len <= 0xFF)          { W8(kBin8);  W8(static_cast<uint8_t>(len)); }
+    else if (len <= 0xFFFF)   { W8(kBin16); W16(static_cast<uint16_t>(len)); }
+    else                      { W8(kBin32); W32(len); }
+    WriteRaw(bytes, len);
+}
+
 // =========================================================================
 // Helpers
 // =========================================================================

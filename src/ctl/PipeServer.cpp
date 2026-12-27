@@ -192,7 +192,8 @@ void ServeConnection(std::stop_token, PipeServer *srv, OwnedHandle pipe,
             break;
         }
     }
-    DisconnectNamedPipe(pipe.Get());
+    // Close without DisconnectNamedPipe: a disconnect discards what the client has
+    // not read yet, which is the error reply explaining why it was dropped.
     pipe.Reset();
     isDone->store(true, std::memory_order_release);
 }

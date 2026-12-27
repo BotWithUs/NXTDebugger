@@ -7,7 +7,7 @@ version = "3.20"
 
 [project]
 name = "NXTDebugger"
-version = "0.1.0"
+version = "3.25.1"
 languages = ["CXX"]
 description = "Standalone Win32 observer for the BotWithUs agent wire surface"
 
@@ -41,7 +41,8 @@ set(WIRE_FILES
     ipc/Events.h
     ipc/WireCategory.h
     rpc/MsgPack.h
-    rpc/MsgPack.cpp)
+    rpc/MsgPack.cpp
+    rpc/Methods.inc)
 # Overridable: point it elsewhere (or at a non-existent path to skip the check)
 # when the sibling checkout is on a different protocol than the agent you run.
 set(NXTLIB_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../NXTLibrary/src CACHE PATH
@@ -84,11 +85,10 @@ endif()
 # is worse than having no check, because green reads as "verified".
 #
 # check_protocol_doc.ps1 closes the names half: event discriminators, event body
-# structs and the RPC method catalog, compared in both directions. It needs no
-# producer checkout for the event halves (both sides are in wire/) and skips the
-# method half when none is present, exactly as the hash check does.
-# It reads the same producer the hash check does (NXTLIB_SRC), so pointing that
-# at another checkout moves both checks together.
+# structs and the RPC method catalog, compared in both directions. Every half
+# reads only wire/ -- the method names come from wire/rpc/Methods.inc -- so it
+# runs in full in a public clone with no producer checkout. Whether wire/ itself
+# matches a producer is the hash check's job above.
 #
 # The offsets half is the compiler's: src/wire/ProtocolDocPins.h pins every
 # absolute figure the document prints to a real offsetof.
@@ -111,7 +111,6 @@ endif()
 execute_process(
     COMMAND ${NXTDBG_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
             -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_protocol_doc.ps1
-            -NxtLibraryRoot ${NXTLIB_SRC}/..
     RESULT_VARIABLE _doc_result
     OUTPUT_VARIABLE _doc_output
     ERROR_VARIABLE  _doc_output)
@@ -119,7 +118,10 @@ if(NOT _doc_result EQUAL 0)
     message(FATAL_ERROR
         "wire/PROTOCOL.md has drifted from the wire surface:\\n${_doc_output}")
 endif()
-message(STATUS "NXTDebugger: wire/PROTOCOL.md matches the wire surface")
+# Echo the script's own per-check lines, so the log shows which comparisons ran
+# and how many names each one saw, not only that the gate passed.
+string(STRIP "${_doc_output}" _doc_output)
+message(STATUS "NXTDebugger: wire/PROTOCOL.md check --\n${_doc_output}")
 
 # Debug Draw panel cap drift check.
 #
@@ -130,9 +132,9 @@ message(STATUS "NXTDebugger: wire/PROTOCOL.md matches the wire surface")
 # deliberately not in wire/ (not in SHM, does not move kProtocolVersion, and
 # overlay/DrawTypes.h carries game internals that must not be published).
 #
-# Same conditional shape as the two above: the script self-skips when no
-# producer checkout sits beside us, so a public clone still configures. Like
-# the doc check, it reads the producer NXTLIB_SRC names, not a fixed sibling.
+# Same conditional shape as the hash check: the script self-skips when no
+# producer checkout sits beside us, so a public clone still configures. It
+# reads the producer NXTLIB_SRC names, not a fixed sibling.
 #
 # The success path echoes the script's OWN last line rather than a fixed
 # string. A fixed "caps match the producer" would print identically whether 11
@@ -351,6 +353,34 @@ compile-options = [
 name = "wire"
 command = "$<TARGET_FILE:nxt_debugger_wire_tests>"
 
+# --- nxt_debugger_draw_tests (ctest) ---
+# The Debug Draw panel's pure half (panels/DebugDrawLogic.cpp) and the reply
+# renderer in the shared draw-param codec. No ImGui, App or pipe.
+[target.nxt_debugger_draw_tests]
+type = "executable"
+sources = [
+    "tests/DebugDrawTests.cpp",
+    "src/panels/DebugDrawLogic.cpp",
+    "src/rpc/DrawParams.cpp",
+    "wire/rpc/MsgPack.cpp",
+]
+compile-features = ["cxx_std_23"]
+include-directories = [
+    "src",
+    "wire",
+]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+
+[[test]]
+name = "debug-draw"
+command = "$<TARGET_FILE:nxt_debugger_draw_tests>"
+
 # --- nxt_debugger_layer_tests (ctest) ---
 # The overlay layers' pure half (overlay/Layers.cpp: selection, keys, diff,
 # batch encoding, reply classification) with the shared draw-param codec and
@@ -379,3 +409,126 @@ compile-options = [
 [[test]]
 name = "layers"
 command = "$<TARGET_FILE:nxt_debugger_layer_tests>"
+
+# --- nxt_debugger_pipe_tests (ctest) ---
+# The control pipe's transport (src/ctl/PipeServer.cpp) with a real client on
+# the test's own per-pid pipe name, and nothing else linked.
+[target.nxt_debugger_pipe_tests]
+type = "executable"
+sources = [
+    "tests/PipeServerTests.cpp",
+    "src/ctl/PipeServer.cpp",
+    "src/log/Log.cpp",
+]
+headers = [
+    "tests/support/Check.h",
+    "tests/support/PipeIo.h",
+]
+compile-features = ["cxx_std_23"]
+include-directories = ["src", "tests"]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["advapi32"]
+
+[[test]]
+name = "pipe"
+command = "$<TARGET_FILE:nxt_debugger_pipe_tests>"
+
+# --- nxt_debugger_test_core ---
+# What the layer driver and the control commands need to run on a real app::App
+# without a window: no panels, no renderer and no App.cpp (its Update draws).
+# ImGui is on the include path only, for the one header src/ctl/Layers.cpp uses.
+[target.nxt_debugger_test_core]
+type = "static"
+sources = [
+    "src/app/AgentFrame.cpp",
+    "src/app/EntityName.cpp",
+    "src/attach/ProcessList.cpp",
+    "src/attach/Session.cpp",
+    "src/cache/CacheClient.cpp",
+    "src/cache/Json.cpp",
+    "src/cs2/Cs2Index.cpp",
+    "src/ctl/Control.cpp",
+    "src/ctl/JsonOut.cpp",
+    "src/ctl/LaunchOptions.cpp",
+    "src/ctl/Layers.cpp",
+    "src/ctl/MsgPackJson.cpp",
+    "src/ctl/PipeServer.cpp",
+    "src/ctl/Queries.cpp",
+    "src/ctl/SelfJson.cpp",
+    "src/ctl/Watch.cpp",
+    "src/gameval/GameVal.cpp",
+    "src/log/Log.cpp",
+    "src/overlay/Layers.cpp",
+    "src/overlay/LayerSync.cpp",
+    "src/rpc/DrawParams.cpp",
+    "src/rpc/RpcClient.cpp",
+    "src/rpc/TapClient.cpp",
+    "src/wire/CategoryName.cpp",
+    "src/wire/EventFormat.cpp",
+    "src/wire/EventReader.cpp",
+    "src/wire/SnapshotReader.cpp",
+    "wire/rpc/MsgPack.cpp",
+]
+compile-features = ["cxx_std_23"]
+include-directories = [
+    "src",
+    "tests",
+    "wire",
+    "${imgui_SOURCE_DIR}",
+]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+]
+private-compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["user32", "shell32", "advapi32", "shlwapi", "psapi"]
+
+# --- nxt_debugger_layersync_tests (ctest) ---
+# The overlay frame driver (src/overlay/LayerSync.cpp) against a fake agent the
+# test hosts for its own pid.
+[target.nxt_debugger_layersync_tests]
+type = "executable"
+sources = ["tests/LayerSyncTests.cpp"]
+headers = ["tests/support/FakeAgent.h", "tests/support/Harness.h"]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["nxt_debugger_test_core"]
+
+[[test]]
+name = "layersync"
+command = "$<TARGET_FILE:nxt_debugger_layersync_tests>"
+
+# --- nxt_debugger_control_tests (ctest) ---
+# Request dispatch (src/ctl/Control.cpp) through the real control pipe, on the
+# same fixture.
+[target.nxt_debugger_control_tests]
+type = "executable"
+sources = ["tests/ControlTests.cpp"]
+headers = ["tests/support/FakeAgent.h", "tests/support/Harness.h"]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["nxt_debugger_test_core"]
+# Second line of defence behind the tests' own deadline. cmkr has no test
+# property key and emits add_test after the targets, hence the deferred call.
+cmake-after = """
+cmake_language(DEFER CALL set_tests_properties pipe layersync control
+    PROPERTIES TIMEOUT 60)
+"""
+
+[[test]]
+name = "control"
+command = "$<TARGET_FILE:nxt_debugger_control_tests>"

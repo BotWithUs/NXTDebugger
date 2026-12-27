@@ -13,7 +13,8 @@
 //   +0x0000  SharedHeader                           (64 bytes, cache-line)
 //   +0x0040  Snapshot[0]                            (kSnapshotStride bytes)
 //   +0x????  Snapshot[1]                            (kSnapshotStride bytes)
-//   +0x????  (event ring — phase 2, currently unused)
+//   +0x????  EventRing                              (kRingStride bytes; at kRingOff,
+//                                                    published as header.ringOff)
 //
 // All fields are little-endian (Windows x64). No pointers — only integers and
 // indices, because virtual addresses do not translate across processes.
@@ -33,12 +34,11 @@ inline constexpr uint32_t kMagic           = 0x5354584Eu;
 // and keeps its alignment. sizeof(Snapshot) goes from 452800 to 469192. Hard
 // version bump.
 //
-// v24 grew the three entity rows with fields read from the client's own Lua
-// bindings (NXTLibrary claudedocs/fields-p1-*.md, live-verified on 951-1):
+// v24 grew the three entity rows with new per-entity fields:
 //   * PlayerEntry 32 -> 48: char name[16] at +32, the player's UTF-8 display
 //     name, NUL-terminated, at most 15 bytes copied. A longer source sets
 //     kFlagNameTruncated in flags. Empty until the client has decoded the
-//     player's appearance (that is where the client writes the name).
+//     player's appearance.
 //   * NpcEntry 40 -> 48: activeTypeId at +40 (the morph-resolved NpcType id,
 //     -1 when the morph resolves to nothing and the NPC is hidden) and
 //     combatLevel at +44 (the per-instance level the client shows). typeId
@@ -60,11 +60,10 @@ inline constexpr uint32_t kMagic           = 0x5354584Eu;
 //
 // v22 raised kOpenIfaceCap from 64 to 256 and added openIfaceTotal beside
 // openIfaceCount. A default RS3 HUD already holds ~56 open sub-interfaces, so
-// 64 overflowed as soon as a couple of panels opened. The producer walks the
-// client's open-subs hash table in bucket order and the bank (517, mounted at
-// 1477:694) hashes into the LAST bucket, so it was the first id cut: the bank
-// was visibly open while the snapshot said it was not. openIfaceTotal is the
-// table's own element count (0 when the table is unreadable), so a consumer
+// 64 overflowed as soon as a couple of panels opened. The order of openIfaces[]
+// carries no meaning, so any id could be the one cut: the bank (517) was visibly
+// open while the snapshot said it was not. openIfaceTotal is the full number of
+// open sub-interfaces (0 when it is unavailable), so a consumer
 // can now see truncation instead of inferring absence from it. The block is
 // followed by an explicit u32 pad that keeps it ending at 4 mod 8 as before,
 // so every field after it moves by exactly 776 bytes and keeps its alignment.
@@ -83,17 +82,18 @@ inline constexpr uint32_t kMagic           = 0x5354584Eu;
 // server as a base id whose definition has an empty name and empty options, so
 // every consumer that matched a Range, a bonfire, a bank chest, a construction
 // hotspot or most instanced scenery by name or option matched nothing. The
-// base id stays exactly where it was in typeId/interactId, because that is
+// base id stays exactly where it was (typeId on a section, interactId on a
+// direct LOCATION), because that is
 // what identity, hardcoded id sets and interaction are keyed on; resolvedId is
 // additive beside it and is what a definition lookup must use. Growing the row
 // shifts every offset past locations[], so this is a hard version bump —
 // sizeof(Snapshot) goes from 365744 to 398512.
 //
 // v19 appended the dynRegion + dynChunks[] tail block — the RS3 "dynamic
-// region" (instance) descriptor. When the server rebuilds a scene from a chunk
-// table (POH, Dungeoneering floor, most boss instances) the client stops
-// reading mapsquares from cache and instead stamps 8x8-tile chunks copied out
-// of static source regions, driven by a grid of packed 26-bit descriptors.
+// region" (instance) descriptor. An instanced scene (POH, Dungeoneering floor,
+// most boss instances) is made of 8x8-tile chunks copied from static source
+// regions, and dynChunks[] is a grid of packed 26-bit descriptors naming the
+// source of each chunk.
 // Publishing that grid lets a consumer map an instance tile back to the static
 // tile it was copied from, which is what a navigation layer baked against
 // static map data needs in order to path inside an instance at all. Appending
@@ -177,12 +177,12 @@ inline constexpr uint32_t kLocationCap = 8192;
 // HUD with nothing else open is already 56 entries, and every panel, dialog and
 // bank adds more, so the old cap of 64 overflowed in ordinary play. 256 is ~4x
 // the measured baseline and costs 1 KB per snapshot buffer. On overflow the
-// producer stops appending, but openIfaceTotal still carries the table's true
-// size, so the truncation is visible to consumers rather than silent.
+// producer stops appending, but openIfaceTotal still carries the true count,
+// so the truncation is visible to consumers rather than silent.
 inline constexpr uint32_t kOpenIfaceCap = 256;
 
-// openIfaceFlags[] byte layout (v23+). The type field is the client's raw
-// SubInterface open type, clamped, not a decoded bool, so a later re-reading
+// openIfaceFlags[] byte layout (v23+). The type field is the sub-interface's
+// raw open type, clamped, not a decoded bool, so a later re-reading
 // of the values needs no wire bump. Observed on 950-1:
 //   0  modal     closes when the player moves (bank 517, chat 1184/1191,
 //                choice 1188); isModal = (flags & kOpenIfaceTypeMask) == 0
@@ -212,12 +212,13 @@ inline constexpr uint32_t kProjectileCap = 256;
 // Dynamic-region chunk-descriptor cap (v19+). Sized 4 planes x 64 x 64.
 //
 // The only size class measured live is scene mode 6, which is a 32x32 chunk
-// grid and needs 4*32*32 = 4096 entries. The headroom is deliberate: the grid
-// dimensions arrive on the wire as two raw u8s, modes 4/5/7 have never been
-// observed, and a grid that overflows this cap publishes ZERO chunks — so an
-// undersized cap does not degrade, it makes the whole block read as a static
-// scene. A silent no-op is the worst failure this feature can have, and 64 KB
-// per snapshot buffer is cheap insurance against shipping a v20 to fix it.
+// grid and needs 4*32*32 = 4096 entries. The headroom is deliberate: larger
+// grids cannot be ruled out, modes 4/5/7 have never been
+// observed, and a grid that overflows this cap publishes ZERO chunks (with
+// truncated set) — so an undersized cap does not degrade, it leaves the whole
+// instance unresolvable. A silent no-op is the worst failure this feature can
+// have, and 64 KB per snapshot buffer is cheap insurance against shipping a
+// v20 to fix it.
 inline constexpr uint32_t kDynChunkCap = 16384;
 
 // Entity facing (v21), shared by NpcEntry, PlayerEntry and LocalPlayer.
@@ -229,13 +230,11 @@ inline constexpr uint32_t kDynChunkCap = 16384;
 // `orientation != kOrientationUnknown`; never infer it from tileX, because the
 // out-of-world self block's tileX reads 0, not -1.
 //
-// What it measures: the entity model's CURRENT (rendered) facing -- the
-// GraphNode rotation quaternion, not the goal of a turn in progress and not a
-// movement direction -- converted with the client's own arithmetic
-// (game/EntityFacing.h) into the client's 14-bit angle:
+// What it measures: the entity model's CURRENT (rendered) facing, not the goal
+// of a turn in progress and not a movement direction, as a 14-bit angle:
 // kOrientationUnitsPerTurn (16384) units per full turn, no rescale.
 //
-// Convention (from static analysis of 950-1; STATIC, pending a live check):
+// Convention (not yet confirmed by a live check):
 //   0 = south, 4096 = west, 8192 = north, 12288 = east -- increasing
 //   clockwise seen from above with north (+tileY) up.
 // Compass degrees (0 = north, 90 = east):
@@ -243,7 +242,7 @@ inline constexpr uint32_t kDynChunkCap = 16384;
 // with a non-negative mod. Worked: 8192 -> 0 (N), 10240 -> 45 (NE),
 // 12288 -> 90 (E), 14336 -> 135 (SE), 0 -> 180 (S), 2048 -> 225 (SW),
 // 4096 -> 270 (W), 6144 -> 315 (NW).
-// The client's conversion truncates, so a facing set from server angle j can
+// The value is truncated, not rounded, so a facing set from server angle j can
 // read back as j - 1; compare with a tolerance of one unit, not for equality.
 inline constexpr uint16_t kOrientationUnknown      = 0xFFFFu;
 inline constexpr uint16_t kOrientationMask         = 0x3FFFu;
@@ -262,8 +261,8 @@ inline constexpr uint32_t kPlayerNameCap = 16;
 
 // LocationEntry::flags bits. The combined-section bit lets consumers tell
 // a top-level scenery object apart from a sub-tile of a multi-tile combined
-// scenery: parents and their sections legitimately share (tile, typeId) but
-// not the bit. `deleted` is reported for direct LOCATIONs only — sections share
+// scenery: a direct LOCATION and a section can share a tile and even a base
+// id (interactId on the direct row, typeId on the section) but not the bit. `deleted` is reported for direct LOCATIONs only — sections share
 // their parent's lifetime, so the section path always reports deleted=0.
 inline constexpr uint8_t kLocFlagHidden           = 1u << 0;
 inline constexpr uint8_t kLocFlagCombinedSection  = 1u << 1;
@@ -313,12 +312,10 @@ struct PlayerEntry {
                               //     NUL-terminated; "" until the client has
                               //     decoded the player's appearance. See
                               //     kFlagNameTruncated.
-    // v25 server tile: the newest step in the entity's walk queue, or the
-    // entity's logical position while the queue is empty. These lead
-    // tileX/tileY/plane during a walk and normally equal them when idle, but not
-    // always: forced movement moves the logical position first. -1 in all three
-    // when it cannot be read (no scene entity yet, or a walk queue that fails its
-    // bounds check).
+    // v25 server tile: where the server has told the client the entity is going.
+    // These lead tileX/tileY/plane during a walk and normally equal them when
+    // idle, but not always: forced movement can move them first. -1 in all three
+    // when unavailable.
     int16_t  serverTileX;     // 48
     int16_t  serverTileY;     // 50
     int8_t   serverPlane;     // 52
@@ -387,10 +384,8 @@ struct LocalPlayer {
     // v24. Appended after skills[] so every older offset is unmoved; two i32s
     // keep the block a multiple of 8. Zero outside the world.
     int32_t  runEnergy;       // 552 run energy, 0..100, as the run orb shows it
-    int32_t  runWeight;       // 556 weight in kg as the client holds it. The
-                              //     offset is static-verified only: one live
-                              //     check could not discriminate (see
-                              //     docs/PUBLIC_PROTOCOL.md).
+    int32_t  runWeight;       // 556 weight in kg. Not confirmed correct by a
+                              //     live check; see docs/PUBLIC_PROTOCOL.md.
     // v25 server tile, same meaning and -1 rule as PlayerEntry. Appended so every
     // older offset is unmoved. -1 outside the world, where 0 would read as a tile.
     int16_t  serverTileX;     // 560
@@ -420,8 +415,8 @@ struct InventoryItem {
 static_assert(sizeof(InventoryItem) == 8);
 static_assert(alignof(InventoryItem) == 4);
 
-// Per-inventory descriptor. slotCount is the live size of the inventory's
-// items vector this tick; firstItemIdx is the offset into Snapshot::invItems
+// Per-inventory descriptor. slotCount is the number of slots published for the
+// inventory this tick; firstItemIdx is the offset into Snapshot::invItems
 // where this inventory's slots start. Items occupy a contiguous slice
 // [firstItemIdx, firstItemIdx + slotCount).
 struct InventoryHeader {
@@ -435,14 +430,17 @@ static_assert(alignof(InventoryHeader) == 4);
 // One snapshot row per scene Location — a piece of scenery. A location is
 // either a direct one or a section of a multi-tile "combined" object; the
 // producer emits both, tagging sections with kLocFlagCombinedSection so
-// consumers can filter for the role they care about. Parents and their sections
-// legitimately share (tile, typeId), so that flag is the only way to tell them
-// apart. interactId is meaningful for direct locations only — sections share
+// consumers can filter for the role they care about. No row is emitted for the
+// combined object as a whole. A direct LOCATION and a section can share
+// a tile and a base id (interactId on the direct row, typeId on the section),
+// so that flag is the way to tell them apart. interactId is meaningful for direct locations only — sections share
 // their parent's type and have no independent runtime id, reported as -1.
 //
 // Host-side vocabulary note: this is a "SceneObject" to script authors.
 struct LocationEntry {
-    int32_t typeId;        // 0   cache config type id; -1 if unresolved
+    int32_t typeId;        // 0   sections: cache config type id; -1 if unresolved.
+                           //     Direct locations: a count, not an id; -1 if
+                           //     unavailable. Use interactId / resolvedId there.
     int32_t interactId;    // 4   runtime interaction id; -1 for sections
     int32_t animationId;   // 8   -1 if not animating
     int16_t tileX;         // 12  absolute world tile X
@@ -456,16 +454,17 @@ struct LocationEntry {
     //
     // The base id stays authoritative for identity and for the action the row
     // takes: it is what the server sent, what scripts hardcode and what
-    // interaction is addressed by, and it is unchanged in typeId/interactId.
+    // interaction is addressed by, and it is unchanged in typeId (section) /
+    // interactId (direct LOCATION).
     // This field is the *appearance* id — the definition that actually carries
     // the name and the options the player sees. A Range published as base
     // 125195 has no name and no options at all; resolved it is 125205 "Range"
     // with "Cook-at".
     //
-    // Always a usable id, never a sentinel: it equals the row's base id when
-    // the loc is not a multiloc, and also when the producer declines to
-    // resolve (no table, unreadable var, or a transform entry of -1). A
-    // consumer needs no null handling and no second lookup.
+    // Has no sentinel of its own: it equals the row's base id when the loc is
+    // not a multiloc, when the producer could not resolve it, and when the morph
+    // resolves to nothing (unlike NpcEntry::activeTypeId, which is -1 then). So
+    // it is -1 only on a row whose base id is -1. No second lookup is needed.
     int32_t resolvedId;    // 20
 };
 static_assert(sizeof(LocationEntry) == 24);
@@ -489,13 +488,12 @@ struct GroundItemEntry {
 static_assert(sizeof(GroundItemEntry) == 16);
 static_assert(alignof(GroundItemEntry) == 4);
 
-// One snapshot row per in-flight projectile (v17+). The producer walks the
-// client's live projectile list and emits one row per active projectile.
+// One snapshot row per in-flight projectile (v17+).
 // sourceIndex/targetIndex are the server indices of
 // the originating / receiving entity (-1 when that endpoint is a fixed tile
-// rather than an entity); sourceType/targetType are the engine's entity-type
+// rather than an entity); sourceType/targetType are the entity-type
 // tags passed through raw (interpret consumer-side). Tile coords are absolute
-// world tiles (game fine coords >> 9). startCycle/endCycle are the game-cycle
+// world tiles. startCycle/endCycle are the game-cycle
 // stamps bracketing the flight — consumers diff against the live game cycle to
 // compute flight progress.
 struct ProjectileEntry {
@@ -512,8 +510,7 @@ struct ProjectileEntry {
     int16_t endTileY;      // 26  absolute world tile Y of the target point
     int8_t  plane;         // 28  0..3; ALWAYS equals the local player's plane —
                            //     the server only transmits projectiles on the
-                           //     player's own plane, so the projectile node has
-                           //     no plane field and none is needed. Consumers can
+                           //     player's own plane. Consumers can
                            //     rely on this rather than filtering by plane.
     uint8_t _pad[3];       // 29..31 keep stride at 32 for 4-byte alignment
 };
@@ -555,14 +552,15 @@ static_assert(offsetof(ProducerState, sceneVersion)     == 24);
 // is the consumer's, and it is the easiest thing on this block to get wrong —
 // forgetting it yields a plausible-looking answer 8 tiles from correct.
 //
-// isInstance is the authoritative flag: it mirrors the producer finding a live
-// chunk-descriptor table for the loaded scene, which is the same condition the
-// client itself branches on. sceneMode is the raw engine value and is carried
+// isInstance is the authoritative flag: 1 whenever the loaded scene is an
+// instance, including one whose grid was unusable (see truncated).
+// sceneMode is the raw engine value and is carried
 // for diagnostics only (it is also the only way anyone will ever measure the
 // unobserved size classes) — branch on isInstance, not on sceneMode.
 struct DynamicRegion {
     uint8_t isInstance;      // 0  1 when the scene is a dynamic region
-    uint8_t truncated;       // 1  1 when the grid exceeded kDynChunkCap
+    uint8_t truncated;       // 1  1 when the grid was unusable (two causes,
+                             //    see contract point 2 on Snapshot::dynChunks)
     uint8_t _pad0[2];        // 2
     int32_t sceneMode;       // 4  3 = static, 4..7 = dynamic size classes
     int32_t originMapX;      // 8  min loaded mapsquare X (grid index origin)
@@ -570,10 +568,14 @@ struct DynamicRegion {
     int32_t maxMapX;         // 16 inclusive max loaded mapsquare X
     int32_t maxMapY;         // 20
     int32_t gridW;           // 24 descriptor width in chunks; 0 when static
-    int32_t gridH;           // 28 descriptor height in chunks
-    // 4 * gridW * gridH — the entry count the grid actually needed. Always
-    // written, including when it exceeds the cap, so a truncation is
-    // diagnosable ("40x40 grid, cap 64x64") instead of merely flagged.
+                             //    or when no grid was read
+    int32_t gridH;           // 28 descriptor height in chunks; ditto
+    // 4 * gridW * gridH — the entry count the grid actually needed,
+    // saturating at INT32_MAX. Written whenever the grid was read, including
+    // when it exceeds the cap, so a cap overflow is diagnosable ("80x80 grid
+    // needs 25600, cap 16384") instead of merely flagged. 0 when no grid was
+    // read (no scene, static scene, or a descriptor that did not read back
+    // as a grid).
     int32_t requiredChunks;  // 32
 };
 static_assert(sizeof(DynamicRegion)  == 36);
@@ -606,10 +608,10 @@ struct Snapshot {
     int32_t  gameState;    // 10 = login, 20 = lobby, 30 = in-game
     int32_t  ownIndex;     // -1 unless gameState == 30; matches self.serverIndex when in-world
     int32_t  rootIfaceId;  // active root interface (e.g. 1477 in resizable HUD mode); -1 if none
-    // Server-tick counter (600ms), read from the client's own server-tick
-    // counter. This is the clock scripts pace against — respawn timers,
-    // cooldowns and drop cadence are all denominated in it. -1 when no client
-    // is resolved yet. Occupies what was _reserved0 in v11..v17: ProducerState below
+    // Server-tick counter (600ms). This is the clock scripts pace against —
+    // respawn timers, cooldowns and drop cadence are all denominated in it. -1
+    // when no tick value is available yet.
+    // Occupies what was _reserved0 in v11..v17: ProducerState below
     // is 8-byte aligned and the count fields between here and there add an odd
     // number of u32s, so this slot has to exist regardless — v18 just gave the
     // padding a job. Both sides still agree on every downstream offset.
@@ -654,18 +656,18 @@ struct Snapshot {
     // openIfaceCount is the live entry count (0..kOpenIfaceCap); entries
     // beyond that index are stale and must not be read.
     //
-    // openIfaceTotal (v22+) is the client table's own element count, sampled
-    // in the same pass that fills openIfaces, or 0 when the table could not be
-    // read this tick. openIfaceCount < openIfaceTotal means the list is
-    // incomplete: either the cap truncated it, or a table node carried no
-    // readable sub-interface. Either way an id missing from openIfaces is then
+    // openIfaceTotal (v22+) is the full number of open sub-interfaces, sampled
+    // in the same pass that fills openIfaces, or 0 when it was unavailable
+    // this tick. openIfaceCount < openIfaceTotal means the list is
+    // incomplete: either the cap truncated it, or an open sub-interface could
+    // not be read. Either way an id missing from openIfaces is then
     // NOT proof that the interface is closed.
     uint32_t        openIfaceCount;
     uint32_t        openIfaceTotal;
     int32_t         openIfaces[kOpenIfaceCap];
     // openIfaceFlags (v23+) is index-parallel to openIfaces: openIfaceFlags[i]
-    // describes openIfaces[i], both written from the same SubInterface in the
-    // same table walk. Only [0, openIfaceCount) is meaningful, the same contract
+    // describes openIfaces[i], and the two are always written together.
+    // Only [0, openIfaceCount) is meaningful, the same contract
     // as the ids; bytes past it are stale. Bit layout on kOpenIfaceTypeMask.
     uint8_t         openIfaceFlags[kOpenIfaceCap];
     // count(4) + total(4) + kOpenIfaceCap*4 + kOpenIfaceCap*1 starts and ends at
@@ -695,11 +697,10 @@ struct Snapshot {
     uint32_t        projectileCount;
     ProjectileEntry projectiles[kProjectileCap];
 
-    // The client's own game-cycle counter, advancing once per 20ms client
-    // main-loop iteration. This
+    // The client's own game-cycle counter, advancing once per 20ms. This
     // is the number the projectiles block above is denominated in: diff a row's
     // startCycle/endCycle against this to get flight progress. Reads 0 only
-    // until the client has populated it; verified
+    // until a value is available; verified
     // live 2026-07-30 to be already running in the lobby (gameState 20), so
     // do NOT treat 0 as meaning "not in a world" — serverTick == -1 is that
     // signal. Distinct from publishSeq, which
@@ -736,8 +737,14 @@ struct Snapshot {
     //  1. In a static scene the producer publishes dynChunkCount == 0 and
     //     leaves these bytes STALE — it deliberately does not memset 64 KB per
     //     tick for nothing. Never read past dynChunkCount.
-    //  2. When truncated is set, dynChunkCount is 0 but gridW/gridH stay
-    //     populated, so a consumer can report the size it would have needed.
+    //  2. When truncated is set, dynChunkCount is 0 (a partly filled
+    //     plane-major array cannot be indexed). It has two causes:
+    //       - cap overflow (need > kDynChunkCap; exactly kDynChunkCap fits):
+    //         gridW/gridH are populated and requiredChunks > kDynChunkCap, so
+    //         a consumer can report the size it would have needed;
+    //       - the descriptor did not read back as a grid: gridW, gridH and
+    //         requiredChunks are all 0.
+    //     requiredChunks == 0 tells them apart.
     //
     // The preceding gameCycle lands the running offset at 0 mod 8, and
     // DynamicRegion(36) + dynChunkCount(4) + kDynChunkCap*4 keeps it there, so
@@ -988,14 +995,14 @@ struct SharedHeader {
     uint8_t  magic[4];        // 'N','X','T','S' — read as kMagic in u32 LE
     uint32_t version;         // == kProtocolVersion
     uint32_t headerSize;      // == sizeof(SharedHeader)
-    uint32_t layoutId;        // reserved; 0 in v1
+    uint32_t layoutId;        // reserved; always published as 0
 
     uint32_t snapshotSize;    // == sizeof(Snapshot)
     uint32_t snapshotOff0;    // byte offset of Snapshot[0] within mapping
     uint32_t snapshotOff1;    // byte offset of Snapshot[1] within mapping
 
-    uint32_t ringOff;         // 0 in v1 (event ring not yet present)
-    uint32_t ringSize;        // 0 in v1
+    uint32_t ringOff;         // == kRingOff: byte offset of the EventRing, after Snapshot[1]
+    uint32_t ringSize;        // == sizeof(EventRing) (the mapping pads it to kRingStride)
 
     int32_t  frontIdx;        // 0 or 1; written via InterlockedExchange
     uint64_t targetPid;       // RS3 process pid (== GetCurrentProcessId() inside the DLL)

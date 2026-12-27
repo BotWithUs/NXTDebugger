@@ -31,20 +31,20 @@ every client logic step (~20ms) and costs a consumer nothing but a memory read.
 
 `kProtocolVersion` is **25**.
 
-v25 (NXTLibrary #54) added the **server tile** and moved every field from
-`locationCount` on by +16392 bytes: `PlayerEntry` 48 -> 56 and `LocalPlayer`
-560 -> 568, each gaining `serverTileX`, `serverTileY`, `serverPlane` and three
-pad bytes (§2.7, §2.8). `npcCount`, `npcs`, `playerCount` and `players` move by
-+8. `tileX`/`tileY`/`plane` are unchanged and stay the visual tile. It also added,
+v25 added the **server tile** and moved every field from `locationCount` on by
++16392 bytes: `PlayerEntry` 48 -> 56 and `LocalPlayer` 560 -> 568, each gaining
+`serverTileX`, `serverTileY`, `serverPlane` and three pad bytes (§2.7, §2.8).
+`npcCount`, `npcs`, `playerCount` and `players` move by +8.
+`tileX`/`tileY`/`plane` are unchanged and stay the visual tile. It also added,
 over the pipe and without a bump of their own, `query_hint_arrows`,
 `get_overhead_text` and `get_headbars` (§4.4).
 
-v24 (NXTLibrary #41) grew three rows and moved every field from `locationCount`
-on by +40968 bytes: `PlayerEntry` 32 -> 48 (`name`), `NpcEntry` 40 -> 48
-(`activeTypeId`, `combatLevel`) and `LocalPlayer` 552 -> 560 (`runEnergy`,
-`runWeight`). It also added, over the pipe and without a bump of their own,
-`get_player_appearance` and nine component-map keys, and changed what the
-component map's `hidden` means (§5.1).
+v24 grew three rows and moved every field from `locationCount` on by +40968
+bytes: `PlayerEntry` 32 -> 48 (`name`), `NpcEntry` 40 -> 48 (`activeTypeId`,
+`combatLevel`) and `LocalPlayer` 552 -> 560 (`runEnergy`, `runWeight`). It also
+added, over the pipe and without a bump of their own, `get_player_appearance`
+and nine component-map keys, and changed what the component map's `hidden` means
+(§5.1).
 
 - The version gates the **snapshot layout only**. Field offsets move between
   versions and there is **no forward compatibility**.
@@ -77,13 +77,13 @@ opens the mapping too early sees `magic` `0` and should retry. An aligned 32-bit
 read on x64 already has acquire ordering in the hardware; where a compiler could
 move the read, use an acquire or volatile read to stop it.
 
-A valid header does not mean a frame has been published, and an agent whose
-game-thread hook failed to install stays in this state for its whole session.
+A valid header does not mean a frame has been published, and an agent that could
+not fully start in the client stays in this state for its whole session.
 From the moment `magic` is valid, both buffers hold the no-client frame:
 `publishSeq` `0`, `gameState` `0`, `ownIndex` -1, `rootIfaceId` -1, `serverTick`
 -1, `gameCycle` `0`, every count `0`, and `self` in its out-of-world shape (§2.7).
-Agents before NXTLibrary `3c4db5e` left those buffers all zeros instead, so
-`ownIndex` read `0` there.
+Agents before v25, and the earliest v25 agents, left those buffers all zeros
+instead, so `ownIndex` read `0` there.
 
 ### 2.2 Region geometry
 
@@ -111,12 +111,12 @@ them.
 | `magic` | 0 | 4 | `'N','X','T','S'` |
 | `version` | 4 | 4 | == 25 |
 | `headerSize` | 8 | 4 | == 64 |
-| `layoutId` | 12 | 4 | reserved, 0 |
+| `layoutId` | 12 | 4 | reserved, always `0` |
 | `snapshotSize` | 16 | 4 | == 469192 |
 | `snapshotOff0` | 20 | 4 | byte offset of buffer 0 |
 | `snapshotOff1` | 24 | 4 | byte offset of buffer 1 |
 | `ringOff` | 28 | 4 | byte offset of the event ring |
-| `ringSize` | 32 | 4 | bytes |
+| `ringSize` | 32 | 4 | `sizeof(EventRing)`, §3.1 |
 | `frontIdx` | 36 | 4 | **0 or 1** — the buffer safe to read |
 | `targetPid` | 40 | 8 | the client's pid |
 
@@ -167,7 +167,7 @@ for you.
 | `invItems` | 361320 | 16384 | `InventoryItem[2048]`, stride 8 |
 | `producer` | 377704 | 32 | `ProducerState`, §2.9 |
 | `openIfaceCount` | 377736 | 4 | |
-| `openIfaceTotal` | 377740 | 4 | **v22+**. The client's own count of open sub-interfaces, from the same read; 0 when unreadable. See below |
+| `openIfaceTotal` | 377740 | 4 | **v22+**. The full number of open sub-interfaces, sampled in the same pass as `openIfaces`; 0 when unavailable. See below |
 | `openIfaces` | 377744 | 1024 | `int32[256]` — open sub-interface ids (cap was 64 through v21) |
 | `openIfaceFlags` | 378768 | 256 | **v23+**. `uint8[256]`, index-parallel to `openIfaces`: open type + opened-by-CS2. See below |
 | `_padAfterOpenIfaces` | 379024 | 4 | **v22+**, reserved |
@@ -185,22 +185,20 @@ be read**. Counts saturate at the array cap and the producer truncates silently,
 so a count equal to the cap may mean "there were more".
 
 `openIfaces` is the exception: its truncation is visible. `openIfaceTotal` is
-the size of the client's own table. When `openIfaceCount < openIfaceTotal`, the
-list is incomplete, and an id missing from it is **not** proof that interface is
-closed. The producer walks the table in hash order, which is keyed on where a sub
-is mounted, so a cap cuts whichever subs hash last. Through v21 the cap was 64.
-A default HUD is ~56 entries, and the bank (517) hashes into the last bucket, so
-the bank was the first id lost.
+the full number of open sub-interfaces. When `openIfaceCount < openIfaceTotal`,
+the list is incomplete, and an id missing from it is **not** proof that interface
+is closed. The order of the list, and which ids a cap leaves out, are not part of
+this contract. Through v21 the cap was 64. A default HUD is ~56 entries, so that
+cap overflowed in ordinary play and the bank (517) could be missing while open.
 
 `openIfaceFlags` (**v23+**) is index-parallel to `openIfaces`:
-`openIfaceFlags[i]` describes `openIfaces[i]`, both written from the same client
-sub-interface record in the same table walk. Only `[0, openIfaceCount)` is
-meaningful, the same contract as the ids. Read the count once and bound both
-arrays by that one value.
+`openIfaceFlags[i]` describes `openIfaces[i]`, and the two are always written
+together. Only `[0, openIfaceCount)` is meaningful, the same contract as the ids.
+Read the count once and bound both arrays by that one value.
 
 | bits | meaning |
 |---|---|
-| 0-2 | **open type**, raw from the client, clamped: `7` means the raw value was above 6 (unknown). Mask `0x07` |
+| 0-2 | **open type**, raw, clamped: `7` means the raw value was above 6 (unknown). Mask `0x07` |
 | 3 | **opened by CS2** (`1`) rather than by a server packet (`0`). Mask `0x08` |
 | 4-7 | reserved, always `0`. Ignore them; do not assert on them |
 
@@ -240,8 +238,9 @@ Valid only when `gameState == 30 && ownIndex >= 0`, which is the test to use.
 Otherwise the block is zero-filled except where a zero would read as a real
 value: `serverIndex` and `serverTileX`/`serverTileY`/`serverPlane` hold -1, and
 `orientation` holds the `0xFFFF` sentinel (§2.8, *Entity orientation*).
-`tileX`/`tileY`/`plane` read `0`. Agents before NXTLibrary `3c4db5e` published `0`
-in `serverIndex` and the server tile, so do not use those as the test either.
+`tileX`/`tileY`/`plane` read `0`. Agents before v25, and the earliest
+v25 agents, published `0` in `serverIndex` (the earliest v25 agents in the server
+tile too), so do not use those as the test either.
 
 | field | off | size |
 |---|---|---|
@@ -262,9 +261,9 @@ in `serverIndex` and the server tile, so do not use those as the test either.
 | `_orientationPad` | 34 | 2 | zero |
 | `skillCount` | 36 | 4 |
 | `skills` | 40 | 512 | `SkillEntry[32]`, stride 16 |
-| `runEnergy` | 552 | 4 | i32, **v24+**. Run energy 0..100, the run-orb number. `-1` = unreadable in-world (player state not reachable, or the client channel lacks the offset); `0` outside the world. |
-| `runWeight` | 556 | 4 | i32, **v24+**. Weight in kg as the client holds it; same `-1`/`0` rules. **Not independently verified** (the one live check could not discriminate). |
-| `serverTileX` | 560 | 2 | i16, **v25+**. Where the server last told the client this entity is going; see *Server tile* in §2.8. `-1` in all three when unreadable, always on beta, and outside the world. |
+| `runEnergy` | 552 | 4 | i32, **v24+**. Run energy 0..100, the run-orb number. `-1` = unavailable in-world; `0` outside the world. |
+| `runWeight` | 556 | 4 | i32, **v24+**. Weight in kg; same `-1`/`0` rules. **Not independently verified** (the one live check could not discriminate). |
+| `serverTileX` | 560 | 2 | i16, **v25+**. Where the server last told the client this entity is going; see *Server tile* in §2.8. `-1` in all three when unavailable, and outside the world. |
 | `serverTileY` | 562 | 2 | i16, **v25+**. |
 | `serverPlane` | 564 | 1 | i8, **v25+**. |
 | `_serverTilePad` | 565 | 3 | zero |
@@ -299,16 +298,14 @@ a space is expected; normalise it before comparing with user input. The own
 row's name equals `get_account_info.display_name`.
 
 **Server tile** (**v25+**) — `tileX`/`tileY` are where the entity is drawn;
-`serverTileX`/`serverTileY` are where it is going: the newest step in its walk
-queue, or its logical position while the queue is empty. A walking entity's server
-tile leads its visual tile (1 to 3 tiles on a running player, measured on 951-3)
-and both end on the same tile. Do not assume they are equal on an idle entity:
-forced movement moves the logical position first. All three are `-1` when
-unreadable: a walk queue that fails its bounds check, a position that is not a
-world coordinate or reads tile (0,0), or a plane outside 0..3. **On the beta client
-channel they are always `-1`**: the queue internals have not been checked on a beta
-binary, so the agent does not walk them. Only plane 0 has been read live. NPC rows
-do not carry the fields. The `players[]` row for `ownIndex` agrees with `self`.
+`serverTileX`/`serverTileY` are where the server has told the client it is going.
+A walking entity's server tile leads its visual tile (1 to 3 tiles on a running
+player, measured on 951-3) and both end on the same tile. Do not assume they are
+equal on an idle entity: forced movement can move the server tile first. All three
+are `-1` when unavailable, which includes any value that is not a world
+coordinate, tile (0,0), and a plane outside 0..3. Only plane 0 has been
+confirmed live. NPC rows do not carry the fields. The `players[]` row for
+`ownIndex` agrees with `self`.
 
 **Entity orientation** (**v21+**) — `LocalPlayer.orientation`,
 `NpcEntry.orientation` and `PlayerEntry.orientation` share one encoding.
@@ -317,18 +314,15 @@ do not carry the fields. The `players[]` row for `ownIndex` agrees with `self`.
   `0..16383` (`0x0000..0x3FFF`) or exactly `0xFFFF`. Nothing in
   `0x4000..0xFFFE` is ever written; treat one as a producer bug.
 - **Known vs unknown.** `0xFFFF` means unknown: the entity has no position yet
-  (`tileX == -1`), the read failed, or the local player is not in the world.
-  Test `orientation != 0xFFFF`. **Never** infer it from `tileX`: the
+  (`tileX == -1`), the facing is unavailable, or the local player is not in the
+  world. Test `orientation != 0xFFFF`. **Never** infer it from `tileX`: the
   out-of-world `LocalPlayer` block's `tileX` reads `0`, not -1.
-- **What it measures.** The entity model's **current, rendered** facing: the
-  rotation quaternion on its scene node, not the goal of a turn in progress and
-  not a movement direction. The producer converts it with the client's own
-  arithmetic, operation for operation, so the value is what the client itself
-  would compute.
-- **Units.** The client's 14-bit angle: **16384 units per full turn**, no rescale.
-- **Convention** (from static analysis of client build 950-1; **STATIC, pending a
-  live check**): `0` = south, `4096` = west, `8192` = north, `12288` = east —
-  increasing **clockwise seen from above** with north (`+tileY`) up.
+- **What it measures.** The entity model's **current, rendered** facing, not the
+  goal of a turn in progress and not a movement direction.
+- **Units.** A 14-bit angle: **16384 units per full turn**, no rescale.
+- **Convention** (**not yet confirmed by a live check**): `0` = south, `4096` =
+  west, `8192` = north, `12288` = east — increasing **clockwise seen from above**
+  with north (`+tileY`) up.
 - **Compass degrees** (0 = north, 90 = east), with a non-negative `mod`:
   `compassDeg = ((raw - 8192) mod 16384) * 360 / 16384`
 
@@ -344,33 +338,38 @@ do not carry the fields. The `players[]` row for `ownIndex` agrees with `self`.
   | 6144 | 315 | NW |
 
   To bucket into eight directions: `round(compassDeg / 45) mod 8`.
-- **Precision.** The client's conversion truncates, so a facing set from a
+- **Precision.** The value is truncated, not rounded, so a facing set from a
   server angle `j` can read back as `j - 1`. Compare with a tolerance of one
   unit, not for equality.
-- **Self vs `players[]`.** `LocalPlayer.orientation` is read once per publish and
-  the `players[]` row whose `serverIndex == ownIndex` copies it, so the two are
-  byte-identical in every publish. Read either; `LocalPlayer` is authoritative.
+- **Self vs `players[]`.** The `players[]` row whose `serverIndex == ownIndex`
+  is a copy of `LocalPlayer.orientation`, so the two are byte-identical in every
+  publish. Read either; `LocalPlayer` is authoritative.
 
 *On `spotAnimId`*: this is the graphic playing **on** that entity, `-1` for none,
-and it is a recent arrival — through most of v19 the producer read the wrong
-object for entity-attached graphics, so the field was permanently `-1` on
-`NpcEntry` / `PlayerEntry` / `LocalPlayer` and event type 72 only ever fired
+and it is a recent arrival — through most of v19 the field was permanently `-1`
+on `NpcEntry` / `PlayerEntry` / `LocalPlayer` and event type 72 only ever fired
 world-anchored. Both now report. Treat a consumer that saw nothing here as
-having been correct at the time rather than broken. A single graphic is reached
-through several of the entity's child nodes, so the producer dedupes on the
-owning entity: expect **one** event per graphic instance, not one per node. The
-dedupe keys on identity rather than on `spotAnimId`, so two concurrent casts of
-the same graphic stay distinct. World-anchored graphics are a separate list —
-`query_spot_anims` (§4.4), not these fields.
+having been correct at the time rather than broken. An entity can carry several
+graphics at once, and this field holds only the first. Event type 72 fires when a
+graphic appears that was absent from the previous publish. Graphics on an entity
+are matched by server index and graphic id, world-anchored ones by graphic id and
+tile. The same graphic starting again while the first still plays gives no new
+event. World-anchored graphics are separate — `query_spot_anims` (§4.4), not these
+fields.
 
 **`LocationEntry`** (24) — scenery. `typeId` 0, `interactId` 4, `animationId` 8,
 `tileX` 12, `tileY` 14, `plane` 16, `shape` 17, `rotation` 18, `flags` 19,
 `resolvedId` 20 (**v20+**).
 `flags` bits: `1` hidden, `2` combined-section, `4` deleted. A multi-tile object
-emits a parent row plus one row per section; parents and sections legitimately
-share `(tile, typeId)`, so **the combined-section bit is the only way to tell
-them apart**. `interactId` is -1 for sections. Script-facing hosts call this a
-*SceneObject*.
+emits one row per section and **no row for the object as a whole**; a direct row
+and a section can share a tile and even the same base id, so **the
+combined-section bit is the way to tell them apart**. `interactId` is -1 for
+sections. Script-facing hosts call this a *SceneObject*.
+
+**`typeId` is not an id on a direct row.** It carries the base id only on a
+section (-1 if unresolved). On a direct row it is not an id, has no meaning to a
+consumer and must be ignored. Read the base id as `interactId` on a direct row and
+`typeId` on a section.
 
 **The row carries two ids and they answer different questions.** The *base id*
 is what the server sent and is where identity, hardcoded id sets and
@@ -388,12 +387,12 @@ scenery are all morph locs — so a consumer matching a base id against the cach
 matches nothing. A Range published as base `125195` resolves to `125205`
 "Range" with `["Cook-at"]`.
 
-`resolvedId` is **always a usable id and never a sentinel**: it equals the row's
-base id when the loc is not a multiloc, and also when the producer declines to
-resolve (no transform table, an unreadable var, or a transform entry of -1). No
-null handling and no second lookup is needed. Clicking is unaffected either way
-— an interaction addressed to the base id already works, because the client
-resolves the loc itself. Only *discovery* was ever broken.
+`resolvedId` **has no sentinel of its own**: it equals the row's base id when the
+loc is not a multiloc, when the producer could not resolve it, and when the morph
+resolves to nothing (unlike `NpcEntry.activeTypeId`, which is -1 then). So it is
+-1 only on a row whose base id is -1. No second lookup is needed. Clicking is
+unaffected either way — an interaction addressed to the base id already works.
+Only *discovery* was ever broken.
 
 **`GroundItemEntry`** (16) — `itemId` 0, `quantity` 4, `tileX` 8, `tileY` 10,
 `plane` 12. One row per alive stack within the loaded scene.
@@ -433,11 +432,11 @@ the whole `locations` array.
 
 ### 2.10 `DynamicRegion` + `dynChunks` — instances (v19+)
 
-When the server builds an instance (player-owned house, Dungeoneering floor,
-most boss instances) it does not stream mapsquares from cache. It sends a chunk
-table, and the client stamps the scene out of 8x8-tile chunks **copied from
-static source regions**. This block publishes that table, so a consumer holding
-static map data can map an instance tile back to the tile it was copied from.
+An instance (player-owned house, Dungeoneering floor, most boss instances) is
+not a region of the static map. It is made of 8x8-tile chunks **copied from
+static source regions**. This block publishes the chunk table, so a consumer
+holding static map data can map an instance tile back to the tile it was copied
+from.
 
 `DynamicRegion` (36 bytes, at snapshot offset 403616):
 
@@ -450,12 +449,12 @@ static map data can map an instance tile back to the tile it was copied from.
 | `originMapY` | 12 | 4 | `-1` if no scene |
 | `maxMapX` | 16 | 4 | inclusive max loaded mapsquare X; `-1` if no scene |
 | `maxMapY` | 20 | 4 | `-1` if no scene |
-| `gridW` | 24 | 4 | descriptor width in **chunks**; 0 when static |
-| `gridH` | 28 | 4 | |
-| `requiredChunks` | 32 | 4 | `4 * gridW * gridH` — populated even past the cap, so an overflow is diagnosable; 0 when no grid was read |
+| `gridW` | 24 | 4 | descriptor width in **chunks**; 0 when static or when no grid was read |
+| `gridH` | 28 | 4 | descriptor height in **chunks**; 0 likewise |
+| `requiredChunks` | 32 | 4 | `4 * gridW * gridH`, saturating at `0x7FFFFFFF` — populated even past the cap, so an overflow is diagnosable; 0 when no grid was read |
 
-**`-1` = no scene resolved.** Whenever no scene world resolves — before a world
-is loaded, for instance — all five of `sceneMode` / `originMapX` / `originMapY` /
+**`-1` = no scene.** Whenever no scene is available — before a world is loaded,
+for instance — all five of `sceneMode` / `originMapX` / `originMapY` /
 `maxMapX` / `maxMapY` publish `-1`.
 Distinct from a real static scene, which carries `sceneMode == 3` and real
 mapsquare indices. `isInstance` and `truncated` are both 0 either way, so this
@@ -464,9 +463,13 @@ yields `-8`, not a miss.
 
 **`truncated` has two causes**, and `dynChunkCount` is 0 for both (a partially
 filled plane-major array cannot be indexed safely). The dimensions separate them:
-cap overflow leaves `gridW`/`gridH`/`requiredChunks` **populated**; a descriptor
-that did not read back as a grid at all leaves all three **0**. Code that assumes
-the first case reports a meaningless `0x0`.
+cap overflow (more than 16384 entries; exactly 16384 fits) leaves
+`gridW`/`gridH`/`requiredChunks` **populated**; a descriptor that did not read
+back as a grid at all leaves all three **0**, so `requiredChunks == 0` is the
+discriminator. Code that assumes the first case reports a meaningless `0x0`.
+Both causes require `isInstance == 1`; a static scene and "no scene" publish
+`truncated == 0`, so the flag is never a substitute for branching on
+`isInstance`.
 
 **Units trap:** `originMap*` / `maxMap*` are mapsquares (64 tiles); `gridW` /
 `gridH` are chunks (8 tiles). Forgetting the `x8` yields a plausible-looking
@@ -499,7 +502,7 @@ gives `index = 32`, which is cell `(1, 0)`; `gx=-1, gy=32` gives `index = 0`, th
 origin cell. Both pass `0 <= index < dynChunkCount` and resolve to an unrelated
 source chunk — a confident wrong answer instead of a miss.
 
-Each entry is the game's own packed descriptor, copied verbatim:
+Each entry is a packed 32-bit descriptor:
 
 | bits | field |
 |---|---|
@@ -537,15 +540,16 @@ Two things that will bite a naive consumer:
   grid is normal), so "inside the loaded window" does **not** imply "has a
   source". Treat an out-of-grid index as a miss, not an error.
 - **Rotation has never been observed non-zero in the wild.** The semantics above
-  are read off the client's own transform, but a player-owned house is a flat
-  1:1 copy, so nothing has exercised rotation end-to-end yet.
+  are not yet confirmed by a live check: a player-owned house is a flat 1:1 copy,
+  so nothing has exercised rotation end-to-end yet.
 
 ---
 
 ## 3. Event ring
 
 A lock-free ring at `ringOff` carrying transients that a polled snapshot would
-miss (a hit landing, a chat line, a var flipping).
+miss (a hit landing, a chat line, a var flipping). It sits after Snapshot[1];
+`ringSize` is `sizeof(EventRing)` and the mapping pads it to the stride in §2.2.
 
 ### 3.1 Layout
 
@@ -636,14 +640,33 @@ All fields int32 at 4-byte strides unless noted.
 | `HitmarkBody` (20) | `targetServerIndex` 0, `targetType` 4 (i8), `hitmarkType` 8, `damage` 12, `cycle` 16 |
 | `HeadbarBody` (16) | `targetServerIndex` 0, `targetType` 4 (i8), `headbarType` 8, `value` 12 |
 | `SpotAnimBody` (20) | `targetServerIndex` 0 (-1 if world-anchored), `targetType` 4 (i8), `spotAnimId` 8, `tileX` 12 (i16), `tileY` 14 (i16), `plane` 16 (i8) |
-| `KeyInputBody` (8) | `key` 0 (u32 Win32 VK code), `isAlt` 4, `isCtrl` 5, `isShift` 6 (u8 each) |
+| `KeyInputBody` (8) | `key` 0 (u32 Win32 VK code), `isAlt` 4, `isCtrl` 5, `isShift` 6, `flags` 7 (u8 each) |
 | `TokenRefreshFiredBody` (16) | `expirySec` 0 (u64), `secondsRemainingAtFire` 8 (i64) |
 | `TokenRefreshedBody` (16) | `expirySec` 0 (u64), `secondsUntilExpiry` 8 (i64) |
-| `BreakStartedBody` (24) | `durationSeconds` 0, *pad* 4, `fatigue` 8 (f64, [0,1]), `risk` 16 (f64) |
+| `BreakStartedBody` (24) | `durationSeconds` 0, *pad* 4, `fatigue` 8 (f64, reserved, always 0.0), `risk` 16 (f64, reserved, always 0.0) |
 | `RadioGroupSelectBody` (20) | `ifaceId` 0, `componentId` 4, `subId` 8, `value` 12, `opcode` 16 |
 | `ChatMessageBody` (112) | `msgType` 0, `senderLen` 4 (u16), `textLen` 6 (u16), `buf` 8 |
 
-`targetType`: 0 = player, 1 = npc.
+`targetType`: 0 = player, 1 = npc, 2 = world. Only `SpotAnimBody` uses 2, for a
+world-anchored graphic.
+
+`BreakStartedBody.durationSeconds` is the `schedule_break` `duration` in
+milliseconds divided by 1000, truncated. `fatigue` and `risk` are reserved: the
+agent has no fatigue or risk model and always sends `0.0` for both, so consumers
+must not read meaning into them.
+
+`RadioGroupSelectBody.subId` is -1 when there is none, and `value` is -1 in
+practice for a plain select. `opcode` is a raw game value that differs by which
+option (1..10) was chosen. The mapping is not part of this contract, so do not
+hardcode it; -1 if unavailable.
+
+`KeyInputBody` is one key-down as the game received it. `key` is the generic
+VK (`VK_SHIFT`/`VK_CONTROL`/`VK_MENU`, not left/right), and the three modifier
+bytes include the key itself. `flags` was padding (always 0) on older agents; its
+bits are 1 synthetic (sent by `send_key`), 2 a text input held the keyboard
+(chat line, a prompt, or a focused input or list component), 4 autorepeat of a
+key already held (not set while the developer console is open). Ignore unknown
+bits. Key-up is not reported, and will never be signalled through a `flags` bit.
 
 `ChatMessageBody.buf` holds both strings back to back, UTF-8, **not**
 NUL-terminated: sender is `buf[0 .. senderLen)`, text is
@@ -694,27 +717,46 @@ right way to target a specific agent build rather than hardcoding this list.
 
 `rpc.agent_info` takes no params and returns `{ build_id, game_build,
 offsets_target }`: the agent's 32-hex build id, the client's `"<major>-<minor>"`
-revision (or `"unknown"`), and the revision the agent's offsets target. It reads
-no game memory, so it answers at every login state.
+revision (or `"unknown"`), and the revision the agent targets. It answers at
+every login state.
 
 ### 4.4 Method catalog
 
 | Group | Methods |
 |---|---|
-| Meta | `rpc.ping`, `rpc.list_methods`, `rpc.client_count`, `rpc.agent_info` |
+| Meta | `rpc.ping`, `rpc.list_methods`, `rpc.client_count`, `rpc.agent_info`, `rpc.agent_health` |
+| Diagnostics | `perf_stats`, `perf_disable`, `perf_enable` |
 | Licensing | `agent.set_license` |
 | Broker | `_debug.subscribe`, `_debug.unsubscribe`, `_debug.publish` |
 | Clocks / state | `get_game_cycle`, `get_login_state` |
 | Action queue | `queue_action`, `queue_actions`, `get_action_queue_size`, `clear_action_queue`, `get_action_history`, `get_last_action_time`, `set_actions_blocked`, `are_actions_blocked`, `get_anchor_config`, `set_anchor_config`, `_debug.action_target` |
-| Session | `set_world`, `change_login_state`, `login_to_lobby`, `login_to_game`, `exit_to_lobby`, `get_auto_login`, `set_auto_login`, `get_token_refresher`, `set_token_refresher`, `trigger_token_refresh`, `schedule_break`, `interrupt_break`, `get_account_info`, `get_current_world` |
+| Session | `set_world`, `change_login_state`, `login_to_lobby`, `login_to_game`, `exit_to_lobby`, `logout`, `get_auto_login`, `set_auto_login`, `get_token_refresher`, `set_token_refresher`, `trigger_token_refresh`, `schedule_break`, `interrupt_break`, `get_account_info`, `get_current_world` |
 | Entities | `get_player_appearance`, `query_hint_arrows`, `get_overhead_text`, `get_headbars` |
+| Client reads | `get_ge_offers`, `get_world_list`, `get_target_mode`, `world_to_screen` |
 | Capture | `take_screenshot`, `start_stream`, `stop_stream` |
-| Scripting / input | `get_script_handle`, `execute_script`, `destroy_script_handle`, `send_key`, `send_click`, `record_move_path`, `click_stats`, `move_stats`, `_debug.inject_click`, `_debug.humanizer_status`, `_debug.move_ring` |
-| Interfaces | `get_component`, `get_components`, `get_static_children`, `get_dynamic_children`, `get_interface_tree`, `find_component_at` |
+| Scripting / input | `get_script_handle`, `execute_script`, `destroy_script_handle`, `send_key`, `set_focus_mode`, `get_focus_mode`, `send_click`, `record_move_path`, `click_stats`, `move_stats`, `_debug.inject_click`, `_debug.humanizer_status`, `_debug.humanizer_device`, `_debug.move_ring`, `_debug.window_threads` |
+| Interfaces | `get_component`, `get_component_ops`, `get_components`, `get_static_children`, `get_dynamic_children`, `get_interface_tree`, `find_component_at` |
 | Proxy | `proxy_status` |
 | Variables | `get_varp`, `get_varps`, `get_varc_int`, `get_varcs_int`, `get_varc_string`, `get_varcs_string`, `get_obj_vars` |
-| Scene queries | `query_spot_anims`, `query_world_map_elements`, `_debug.entity_facing`, `_debug.minimap_probe` |
+| Scene queries | `query_spot_anims`, `query_world_map_elements`, `_debug.entity_facing`, `_debug.minimap_probe`, `_debug.camera_facing` |
 | Debug drawing | `debug_draw_set`, `debug_draw_set_batch`, `debug_draw_clear`, `debug_draw_clear_all`, `debug_draw_list`, `debug_draw_enable`, `debug_draw_stats`, `debug_draw_probe_pixels`, `highlight_component`, `highlight_entity`, `highlight_tile`, `highlight_area` |
+| Telemetry | `telemetry.drain`, `telemetry.state`, `telemetry.peers` |
+| Plugin UI | `ui.get_component`, `ui.create`, `ui.set`, `ui.get`, `ui.canvas`, `ui.order`, `ui.destroy`, `ui.destroy_all`, `ui.list`, `ui.subscribe`, `ui.unsubscribe`, `ui.blur`, `_debug.ui_drop_everything`, `_debug.ui_set_notify`, `_debug.ui_guard_stats` |
+| Debug builds only | `_debug.ui_guard_probe`, `_debug.ui_click`, `_debug.unload`, `_debug.hook_refusal_probe`, `_debug.perf_stall`, `_debug.loc_latency`, `_debug.perf_legacy`, `_debug.packet_order`, `_debug.escort_fault`, `_debug.focus_echo`, `_debug.click_plan`, `_debug.type_list`, `_debug.box_check`, `_debug.ground_ops_census`, `_debug.current_world` |
+
+The **Debug builds only** methods are registered by Debug agent builds alone; a
+Release agent answers `method not found: <name>` for them. Every other method in
+this table, `_debug.*` included, is present in both. `rpc.list_methods` tells you
+which set a given agent has. The `_debug.*` methods are diagnostics and test
+hooks, not data sources: their reply keys can change without notice.
+
+`schedule_break {duration}` starts a break of `duration` **milliseconds** now and
+replaces any active break; `interrupt_break` ends it early. `duration` is required and
+must be an integer no greater than 2147483647; a missing, non-integer or larger value
+is rejected with `schedule_break: bad_param duration`. Zero or less is accepted,
+replies `{}`, and does nothing. `set_break_policy` is **not implemented**: the name is
+reserved with no frozen parameter shape, and a call answers
+`method not found: set_break_policy`. The agent never starts a break on its own.
 
 `get_anchor_config` / `set_anchor_config {timeout_ms}` read and set how long the agent
 holds a queued action whose target is not yet clickable before refusing it (event 41);
@@ -727,19 +769,19 @@ point for a tile. Nothing is clicked or queued by either.
 `{render_id, npc_transform_id, gender, slots: [{kit, item}], colours: [int]}` for a
 loaded player. `slots` are in the **client's order, not wearpos** (19 on client
 951-1; match worn items by item id); each slot carries one of `kit`/`item`, the
-other `-1`. `npc_transform_id` is -1 when not transformed; `gender` is inferred
-(bit 0 of the appearance flags) and published raw. Errors (the message is the
+other `-1`. `npc_transform_id` is -1 when not transformed; `gender` is inferred,
+published raw, and expected to be 0 or 1. Errors (the message is the
 code): `not_in_game`, `no_player`, `appearance_not_loaded`,
-`bad_appearance_record`, `unsupported_on_client_channel`, `game_thread_timeout`;
+`bad_appearance_record`, `game_thread_timeout`;
 a missing or non-integer `serverIndex` is rejected with
 `get_player_appearance: needs an integer serverIndex`.
 
 `proxy_status` is read-only diagnostics for the launcher-configured upstream proxy:
 mode, armed state, dial counters and the last error. Credentials never appear in
 the reply. `_debug.humanizer_status` reports whether human action paths are in use
-and what the newest path was; `_debug.move_ring` reads back the newest entries of
-the normal move ring with the client's stamps. Both `_debug.*` methods are
-diagnostics, not data sources.
+and what the newest path was; `_debug.move_ring` returns the newest recorded mouse
+samples with their timestamps. Both `_debug.*` methods are diagnostics, not data
+sources.
 
 `query_hint_arrows`, `get_overhead_text {targetType, serverIndex}` and
 `get_headbars {targetType, serverIndex}` (**v25 agents**; `targetType` is `"npc"` or
@@ -747,10 +789,127 @@ diagnostics, not data sources.
 `{text, expiresInMs, truncated}` (`{text: nil}` when silent) and
 `{headbars: [...], truncated}`. `truncated: true` means the reply is incomplete.
 Errors (the message is the code): `not_in_world`, `not_found` (not for
-`query_hint_arrows`), `channel_unsupported`, `game_thread_timeout`. On the beta
-client channel all three always answer `channel_unsupported`.
+`query_hint_arrows`), `game_thread_timeout`.
 
-Four gaps worth knowing before you design around them:
+`logout` takes no params and is the login-screen counterpart of `exit_to_lobby`:
+it queues the Escape menu's Logout and the confirmation popup's Logout, and
+answers `{}` once the clicks are queued, not once the login screen is reached.
+Poll `gameState` for 10. Errors: `not_in_game`, `actions_blocked`,
+`logout_ui_not_found`, `action_queue_full`. If the popup never shows, its click
+is refused (event 41) and nothing else happens. It is a game logout only.
+
+`rpc.agent_health` takes no params, answers in every login state, and returns
+`{v, ok, armed, refused, attempted, base, records}`. `ok` is true when the
+agent is fully active in the client. The other fields are diagnostic counters
+and values; `records` is a list whose layout is versioned by `v` (currently 1).
+It is a health check for tooling: test `ok`, and treat everything else as opaque.
+
+`perf_stats {reset?: bool}` reports the agent's own cost per game tick:
+`{v, qpc_hz, ticks, record_ns, records_per_tick, overhead_us_per_tick, skip_mask,
+skipped, reset_requested, drain, sections: [{name, skippable, runs, last_us,
+max_us, p50_us, p99_us, mean_us, per_tick_us}], ...}`. `ticks` counts logic
+ticks (about 50 a second, not rendered frames); rank sections by `per_tick_us`.
+`reset` zeroes the counters at the next tick and the reply carries the data from
+before the reset; a non-bool `reset` fails with `perf_stats: "reset" must be a
+bool`. Sub-maps beyond those listed are diagnostic and may change.
+`perf_disable {section}` and `perf_enable {section?}` both return
+`{skip_mask, skipped: [name]}`. They are a **measurement aid only**: disable skips
+one `skippable` section from the next tick, and enable with no section clears
+every switch. Off by default and never persisted. While a section is skipped,
+what it produces stops updating, so snapshot rows can go stale, the SHM can
+freeze and events can be delayed. Errors: `unknown_section`, `not_skippable`.
+All three answer in any login state.
+
+The four **client reads** run on the game thread and only read state the client
+already holds. Shared errors: `game_thread_timeout`, `not_available` (the data
+does not exist yet), and a bad parameter: `get_ge_offers: bad_param
+market` and `world_to_screen: bad_param points` name it, while `get_world_list`
+and `get_target_mode`, which take no params, answer a bare `<method>: bad_param`.
+
+- `get_ge_offers {market?: 0|1}` → `{market, offers: [{slot, stage, stageName,
+  type, typeName, itemId, itemCount, soldCount, price, goldFromSale}]}`, always
+  eight slots. A slot is in use when `stage != 0` (1 adding, 2 added,
+  3 verifying, 4 aborting, 5 finished); `type` 0 buy, 1 sell. `price` (per item)
+  and `goldFromSale` can exceed 32 bits. An empty slot's other fields are
+  undefined.
+- `get_world_list` → `{count, total, skipped, truncated, worlds: [{id, flags,
+  activity, locationId, locationName, population, ping}]}`. Empty (`count` 0)
+  until the client has fetched the list, which a login through the lobby does.
+  `truncated` is set past 512 rows. `flags` is the raw bitfield; `0x1` is
+  members. `ping` is unverified and has read 0. Also fails with
+  `corrupt_world_list` or `out_of_memory`.
+- `get_target_mode` → `{active, isItem, objId, source: {iface, comp, sub} | nil,
+  verb, name, targetMask}`. `active` is true while an item is selected with "Use"
+  or a spell or ability is armed; `objId` is -1 for a spell or ability. When
+  `active` is false the reply is `{active: false, isItem: false, objId: -1,
+  source: nil, verb: "", name: "", targetMask: 0}`.
+- `world_to_screen {points: [{x, y, plane?}]}` (1..64 points) →
+  `{viewport: {x, y, width, height} | nil, points: [{result, onScreen, x, y}]}`,
+  in window client pixels. `result` is `ok`, `off_viewport` (x/y still given),
+  `behind_camera`, `unavailable` or `wrong_plane`; x/y are nil for the last three.
+  `onScreen` is true only for `ok`. A tile on another plane than the local
+  player's is refused as `wrong_plane`.
+
+`set_focus_mode {mode: "real" | "agent"}` → `{mode, armed, available}`, and
+`get_focus_mode` → `{mode, armed, available, real_focus_on_view, os_foreground,
+os_focus}`. `real`, the default, leaves the client seeing the OS's own keyboard
+focus, so `send_key` refuses with `not_focused` while the client is in the
+background. `agent` lets a background client accept `send_key` without changing
+the OS foreground window or focus; when the client already has the OS keyboard
+focus, `agent` changes nothing.
+While `agent` is armed a background client runs at its foreground frame-rate
+setting. `real_focus_on_view` says whether the OS really focuses the client's
+view, and `os_foreground` / `os_focus` are the OS's foreground and focus windows
+as numbers, so a caller can check that the OS focus did not change. Switching
+back to `real` waits for any `send_key` hold still in flight. Errors:
+`set_focus_mode: bad_param mode` (missing, not a string, or neither `real` nor
+`agent`), `set_focus_mode: not_available` (`agent` requested while `available`
+is false) and `set_focus_mode: swap_failed` (the switch could not be confirmed
+in time; read `get_focus_mode` for the resulting mode and retry).
+
+`get_component_ops {iface, comp, sub?}` → `{mask, ops: [{op, name, transmits}]}`:
+the right-click ops of one component as the client would list them now, so they
+can differ from the cache's options. `iface` and `comp` are 0..65535; `sub` is a
+slot 0..65535 or -1 (the default) for the component itself. `ops` lists op 1..10
+in ascending order, each with a non-empty UTF-8 `name`. Op N is the op number
+`queue_action`'s COMPONENT action (57) takes as `param1`. `mask` is the
+component's op-flags word: bit N set means op N reaches the server, also given
+per op as `transmits`; read only bits 1..10 as ops. An empty backpack slot
+answers `ops: []`. Errors: `get_component_ops: bad_param <key>`,
+`get_component_ops: not_found` (the component does not resolve, e.g. an
+interface that is not open) and `get_component_ops: not_ready`.
+
+`telemetry.drain {since, max?}` → `{instance, head, oldest, lost, next,
+dropped_total, records: [[seq, kind, t_ms, flags, a, b, c, d, e]]}` drains the
+agent's telemetry record ring from cursor `since`; pass the reply's `next` as the
+next `since`. `max` defaults to 256 and is capped at 512. `lost` counts records
+this caller missed. `since` is required, and a missing or non-integer value fails
+with `telemetry.drain: bad_param since` (`... max` likewise). `telemetry.state` →
+`{instance, game_state, login_status, login_stage, world_id, is_member,
+account_uuid, game_build, t_ms}`; it carries no display name or account name.
+`telemetry.peers` → `{instance, peers: [...]}`, an identity side table that some
+records refer to. Record kinds, their fields and the peer rows belong to the
+launcher, which polls these, and are not specified here. `instance` is fixed for
+the life of an agent, so a poller can tell a new agent behind the same pid from
+a reconnect. `telemetry.state` can fail with `game_thread_timeout`. `telemetry.*`
+calls are kept off `rpc.tap` (§4.5).
+
+`_debug.camera_facing {baseline_units?, min_turn_units?}` returns
+`{in_world, yaw_units}`, with `yaw_units` in `0..16383` (omitted outside the
+world). Given `baseline_units` (0..16383) it always returns all four of
+`{in_world, yaw_units, turn_units, turn_min}`: `turn_units` is the shortest
+absolute turn from the baseline (0 when not in the world) and `turn_min` echoes
+`min_turn_units` (1..8192, default 1), so one reply can be judged on its own. An
+out-of-range value fails with `_debug.camera_facing: bad_param <key>`. `_debug.window_threads` takes no params and
+returns `{ok, game_pid, top_hwnd, top_tid, view_hwnd, view_tid, game_thread_tid,
+view_on_main, view_not_top, top_off_main}`: which thread owns the client's
+top-level window and its view, with the three relations restated as booleans.
+`ok` is false when either window cannot be resolved. `_debug.humanizer_device
+{max?}` returns `{device, profile, ..., frames, moves}`, a diagnostic readout of
+the newest input trace; `max` bounds `moves` and an out-of-range
+value fails with `bad_max`. All three are present in Release builds.
+
+Seven gaps worth knowing before you design around them:
 
 - **There is no `get_varbit`.** Varbits decode consumer-side from a backing varp
   plus the varbit definition's bit range, or arrive via event type 11.
@@ -778,17 +937,25 @@ Four gaps worth knowing before you design around them:
   menu's Exit to Lobby click (1433:69), so it answers `{}` once the click is
   queued, not once the lobby is reached. Poll `gameState` for 30 → 40 → 20.
   Errors: `not_in_game`, `actions_blocked`, `logout_ui_not_found`,
-  `action_queue_full`. **`set_world` is still a stub**, as are the
-  three Capture methods, which answer `{error: "not_implemented"}`.
-- **`query_spot_anims` covers the world list only.** It walks the client's
-  world/static spot-anim list and answers `{spot_anims: [{id, tile_x, tile_y}]}`,
-  capped at 256 rows. Graphics playing *on* an NPC or player are not in that
-  list — read those from `spotAnimId` on the snapshot's entity rows, or from
-  event type 72 (§2.8).
+  `action_queue_full`.
+- **`set_world` is implemented, not a stub.** It takes `world_id` and drives the
+  game's own world-hop UI. It answers `{started: true}` once the hop is queued —
+  poll `get_current_world` for the new id — or `{started: false, reason}` when
+  nothing was queued, `reason` being one of `not_logged_in`, `actions_blocked`,
+  `hop_in_progress`, `world_list_empty`, `unknown_world`, `members_world`,
+  `already_on_world`, `world_ui_not_found`, `action_queue_full`,
+  `game_thread_timeout`. In the lobby it only selects the world the next login
+  uses; nothing connects until then. A `world_id` that is missing, not an int32,
+  or 0 or less is refused with `set_world: bad_param world_id`.
+- **`start_stream` is a stub**, answering `{error: "not_implemented"}`. The
+  capture methods are under [Capture](#capture--take_screenshot).
+- **`query_spot_anims` covers world-anchored graphics only.** It answers
+  `{spot_anims: [{id, tile_x, tile_y}]}`, capped at 256 rows. Graphics playing
+  *on* an NPC or player are not in that reply — read those from `spotAnimId` on
+  the snapshot's entity rows, or from event type 72 (§2.8).
 - **`_debug.entity_facing` is a diagnostic, not a data source.** It exists to
-  check the snapshot's `orientation` (§2.8, **v21+**) against the game: in one
-  game-thread pass it reads the raw scene-node rotation quaternion and the
-  unmasked converted units for the local player and the first 32 loaded NPCs.
+  check the snapshot's `orientation` (§2.8, **v21+**), and covers the local player
+  and the first 32 loaded NPCs, sampled together.
   No params. Reply: `{in_world, self: row | nil, npcs: [row]}` with
   `row = {index, tile_x, tile_y, has_quat, qx, qy, qz, qw, known, units}`;
   `units` is `0..16384` when `known` (the snapshot publishes `units & 0x3FFF`)
@@ -796,57 +963,61 @@ Four gaps worth knowing before you design around them:
   Outside the world it answers `{in_world: false, self: nil, npcs: []}`. Read
   facing from the snapshot, not from this.
 
+#### Capture — `take_screenshot`
+
+Takes no params (unknown ones are ignored), answers at any login state, and
+returns `{data: bin, format: "png", width, height, source_width, source_height}`.
+`data` is a msgpack **bin** holding PNG file bytes, opaque 24-bit colour, starting
+with the 8-byte PNG signature. `source_width`/`source_height` are the client area
+captured; `width`/`height` are the encoded image, and **they differ only when the
+PNG had to be downscaled to fit the reply** (halved at most three times, so no
+smaller than 1/8).
+
+On failure `error` is exactly one of `no_window`, `minimized`, `capture_failed`,
+`encode_failed` or `too_large` (no PNG fit even at 1/8). Additive over the pipe —
+an agent that predates it answers `{error: "not_implemented"}`.
+
+`stop_stream` answers an **empty map**: it is a no-op success, not a stub. Only
+`start_stream` still answers `{error: "not_implemented"}`.
+
 #### Click telemetry — `click_stats` and `_debug.inject_click`
 
-The agent writes the client's **two** mouse-click recorders when it dispatches an
-action, so the server sees the click pattern a real user produces. The second of
-those — the one the client serialises *first* each tick, and the one the server's
-activity/AFK timer watches — is **not a telemetry sink**: its serializer never
-advances the ring's read head, the client's own consumers (`MiniMenu`,
-`InterfaceManager`) do. The agent therefore injects an entry, lets the client
-ship it, and retracts it inside a single window where no consumer can observe it.
+When the agent dispatches an action it also injects a mouse click entry, which is
+shipped to the server and then retracted.
 
-That sequence can be interfered with by a genuine hardware click arriving on
-another thread, and **the interference cannot be fully prevented** — the client's
-writer updates its head with a plain non-atomic increment that the agent cannot
-change. `click_stats` is how that is made observable instead of silent.
+A genuine hardware click can interfere with that sequence, and **the
+interference cannot be fully prevented**. `click_stats` is how that is made
+observable instead of silent.
 
-`click_stats` takes no parameters and answers nine counters, monotonic and reset
-only by agent reload except `pending`, which is a level:
+`click_stats` takes no parameters. The keys below are counters, monotonic and reset
+only by agent reload except `pending`, which is a level. The reply also carries
+further diagnostic keys that are not listed here:
 
-- **`injected`** — entries that were shipped by the client's serializer **and**
-  retracted cleanly. This is the success counter, and the only positive evidence
-  the feature did anything.
-- **`busy`** — skipped because the ring was not drained (`read != write`). This
-  is the correct behaviour when the user is clicking: the agent only injects
-  into an empty ring, because the serializer ships the entry at the *read* head,
-  so injecting behind a pending entry would ship the user's click instead of the
-  agent's and then consume theirs. **But a sustained non-zero rate on an idle
-  client is itself an alarm.** This agent's whole premise is that the user is
-  idle, so if `busy` keeps climbing with nobody at the keyboard, the client has
-  stopped draining the ring — the AFK-logout condition returning by another route.
+- **`injected`** — entries that were shipped **and** retracted cleanly. This is
+  the success counter, and the only positive evidence the feature did anything.
+- **`busy`** — skipped because an earlier click was still pending. This is the
+  correct behaviour when the user is clicking: the agent only injects when none
+  is pending, so that it never ships or consumes the user's click in place of its
+  own. **But a sustained non-zero rate on an idle client is itself an alarm.**
+  This agent's whole premise is that the user is idle, so if `busy` keeps climbing
+  with nobody at the keyboard, pending clicks are no longer being drained — the
+  AFK-logout condition returning by another route.
 - **`not_in_world`** — skipped because the client was not in-game or the
   connection was down. Expected, and dominant at the lobby.
 - **`no_ring`** — the agent was in-world at state 30 with the connection up and
   the ring still would not resolve. **A fault**, kept separate from
   `not_in_world` on purpose: folded together, the expected population would bury
   it.
-- **`lost_claim`** — the agent's atomic claim on a ring slot lost to a genuine
-  click. Nothing was written.
-- **`collided`** — after shipping, the timestamp at the read head was not the
-  one the agent wrote. **Rare and narrow**: the agent claims its slot before
-  filling it, and the client's writer re-reads the head before every store, so a
-  whole-entry clobber cannot happen. What can happen is one *delayed* store —
-  the writer's last head load and its timestamp store are three instructions
-  apart, so a thread deschedule spanning the agent's claim, fill and ship lands
-  that store on an already-filled slot. What is then left pending carries the
+- **`lost_claim`** — a genuine click got in before the agent's. Nothing was written.
+- **`collided`** — after shipping, the entry no longer carried the timestamp the
+  agent wrote. **Rare and narrow.** What is then left pending carries the
   **agent's** coordinate with a foreign timestamp, so this counter is a
   phantom-click risk rather than a duplicated user click. Non-zero means look.
-- **`raced`** — the ring's write head moved *at all* during the agent's window,
+- **`raced`** — other click activity was seen *at all* during the agent's window,
   **including when the retract then succeeded**. See the note below before
   acting on this one.
-- **`no_ship`** — the serializer could not be called (null vtable or slot). The
-  entry was still retracted, but nothing went on the wire.
+- **`no_ship`** — the entry could not be shipped. It was still retracted, but
+  nothing went on the wire.
 - **`queue_occupied`** — a click was **refused** because the previous one had not
   been pumped yet. This is the single-slot *queue*, one stage before the ring, so
   it is **not** the same fact as `busy`: `busy` means the client had not drained
@@ -854,35 +1025,30 @@ only by agent reload except `pending`, which is a level:
   by the agent's own action dispatch, which queues at most one click per tick and
   drains it in the same tick, so a non-zero value means someone is driving
   `_debug.inject_click` faster than the game loop.
-- **`pending`** — entries left in the ring immediately after the most recent
-  attempt, `(write - read) mod capacity`. A level, not a cumulative count, and
-  the only one that is not monotonic. **A correct retract leaves this at 0**, so
-  it is the direct check that the retract worked rather than an inference from a
-  later injection succeeding. It is sampled on *every* attempt, including the
-  ones that skip — so when `busy` is climbing on an idle client, this is the
-  field that tells you whether the ring really is backing up.
+- **`pending`** — entries still pending immediately after the most recent
+  attempt. A level, not a cumulative count, and the only one that is not
+  monotonic. **A correct retract leaves this at 0**, so it is the direct check
+  that the retract worked rather than an inference from a later injection
+  succeeding. It is sampled on *every* attempt, including the ones that skip —
+  so when `busy` is climbing on an idle client, this is the field that tells you
+  whether the ring really is backing up.
 
 **`collided` and `raced` are different facts, and a consumer that watches only
 one of them will draw the wrong conclusion about how often the race is live.**
 
 - `collided` is a *detection*: the agent saw a genuine writer take its slot and
   correctly declined to retract.
-- `raced` is *exposure*: the head moved inside the window, and **the agent
-  cannot tell which side of the race the entry landed on.**
+- `raced` is *exposure*: other click activity fell inside the window, and **the
+  agent cannot tell which side of the race the entry landed on.**
 
 **A non-zero `raced` is unresolved exposure, not a clean bill of health.** It is
 the rate to argue about, and it is the only signal that a torn genuine entry may
 be pending.
 
 That wording is deliberate, because the failure it covers is worse than a lost
-telemetry entry. The client's own writer **re-reads the ring's write head before
-every one of its six field stores and never caches the slot.** So a head change
-landing mid-writer does not merely race the entry — it **tears it across two
-slots**, and where the split falls decides how bad it is. Split after the first
-store and the new slot gets a **real coordinate with a stale button id**. Split
-later — after x and y have already gone to the old slot — and the new slot keeps
-**stale coordinates too**, leaving a pending click at a wholly stale position.
-Either way the game consumes it. The counters in that case read
+telemetry entry. A genuine click that lands inside the window can be left
+pending with a **stale button**, or with **stale coordinates too**, at a wholly
+stale position. Either way the game consumes it. The counters in that case read
 `raced: 1, injected: 1` with everything else zero — **indistinguishable from the
 benign interleaving.**
 
@@ -908,9 +1074,7 @@ refuses, which surfaces only as `queue_occupied` on `click_stats`. **Assert on
 existed: 20 rapid calls, 12 injections, every counter zero.
 
 **It bypasses the world-to-screen projection and the action-queue gates;
-everything after `QueueActionClick` is the production path verbatim** — the same
-pending-click slot, the same game-thread pump running after the client's own
-tick, the same injection, serialization and retraction. It is not a test-only
+everything after them is the production path verbatim.** It is not a test-only
 reimplementation, and a scenario built on it exercises the real mechanism.
 
 The gates it skips are worth naming: production reaches that point only through
@@ -919,10 +1083,10 @@ active break, the queue not blocked, and the dispatch itself to have succeeded.
 **Notably this will inject during a scheduled break**, which the real path never
 does.
 
-`x` and `y` are **required**. They are not defaulted, because the client's
-reader clamps anything `<= 0` to `0` — so an omitted coordinate would produce a
-click at `(0, 0)` with no error, precisely the symptom this mechanism exists to
-remove. Omitting either answers
+`x` and `y` are **required**. They are not defaulted, because an omitted
+coordinate would then produce a click at `(0, 0)` with no error, precisely the
+symptom this mechanism exists to remove. A coordinate of 0 or less is treated as
+0. Omitting either answers
 `{accepted: false, error: "x_and_y_required"}`. The coordinates are supplied rather than projected so that a test
 cannot fail for an unrelated reason: a target that projects behind the camera is
 *correctly* suppressed by the production policy, which would make a projection-
@@ -937,27 +1101,31 @@ neither touches `Snapshot`.
 
 #### Move telemetry — `move_stats`
 
-The agent also writes the client's **normal move ring** — the mouse-movement
-samples the server's movement telemetry watches — and moves the client's own
-cursor. `move_stats` is the observability for that path, the movement analogue
-of `click_stats` above. It takes no parameters and answers thirteen fields.
+The agent also injects mouse-movement samples and moves the client's own cursor.
+`move_stats` is the observability for that path, the movement analogue of
+`click_stats` above. It takes no parameters and answers sixteen fields.
 
-Nine integer counters, monotonic and reset only by agent reload, except
+Twelve integer counters, monotonic and reset only by agent reload, except
 `pending` which is a level:
 
 - **`samples`** — move samples written into the ring.
 - **`batches`** — flushes of a queued path.
-- **`orphaned`** — a path was queued with **no click to flush it**. The client
-  drains its move ring only when a click is pending or 2000 ms have passed, so
-  an unpaired path can neither ship nor be left sitting in the ring.
+- **`orphaned`** — a path was queued with **no click to flush it**. An unpaired
+  path is neither shipped nor left pending.
 - **`no_scale`** — the client-pixel to interface-space factor was unresolvable.
 - **`queue_occupied`** — the pending slot already held work.
 - **`dropped`** — samples discarded rather than written.
-- **`bad_head`** — the ring's head did not read plausibly.
+- **`bad_head`** — a plausibility check failed, so the batch was refused.
 - **`not_drained`** — entries still in the ring after the flush. **Not cosmetic
   residue**: this is the phantom-hover exposure, and it is the one counter here
   whose non-zero value means the client is being told something false.
-- **`pending`** — samples currently queued. A level, not a total.
+- **`pending`** — entries still pending after the most recent attempt; 0 after a
+  correct flush. A level, not a total.
+- **`compressed`** — batches whose timing was shortened to fit the time since the
+  previous sample.
+- **`flushes`** — batches shipped with no click.
+- **`flush_refused`** — batches without a click that were refused when they were
+  about to ship, normally because a flush was no longer due.
 
 Four doubles, each **read back out of the client after the write**:
 
@@ -967,10 +1135,9 @@ Four doubles, each **read back out of the client after the write**:
   reads it.
 
 **Assert on the cursor fields, not on `samples`.** Every counter above is an
-agent-side tally that a write happened — which stayed true throughout a
-coordinate type-pun bug while every coordinate actually reaching the server was
-0. The four doubles are read back through the same offsets the client's scene
-pick and interface hover use, so they move when the behaviour moves and cannot
+agent-side tally that a write happened — which stayed true throughout a past bug
+in which every coordinate actually reaching the server was 0. The four doubles
+are read back after the write, so they move when the behaviour moves and cannot
 be satisfied by a write that landed in the wrong place or the wrong format.
 
 Additive over the RPC pipe — does **not** move `kProtocolVersion`.
@@ -996,7 +1163,11 @@ surprises:
   connection drew.** A client that dies mid-script leaves nothing on screen.
 - **TTL is mandatory.** Omitting `ttl_ms` gives you 3000 ms. `ttl_ms: 0` means
   "until replaced, cleared, or my connection closes" — it is not a way to draw
-  something permanent from outside a live session.
+  something permanent from outside a live session. `debug_draw_list` reports
+  such a command as **`ttl_ms: -1`** (no expiry); any other command reports its
+  remaining lifetime in ms, floored at `0`, so a listed `0` means "expiring
+  now", never "no expiry". A negative `ttl_ms` on a set is read as "omitted"
+  and gets the 3000 ms default.
 
 | Method | Params | Returns |
 |---|---|---|
@@ -1019,6 +1190,23 @@ and `ellipse` take `x, y, w, h` (one command with a `filled` flag, not two
 commands); `text` takes `x, y` and a UTF-8 `text`; `poly` takes a flat
 `points: [x, y, x, y, …]` of 2–32 pairs; `component` takes `iface, comp` and no
 geometry at all.
+
+**`filled: true` is refused on `line` and `text`** — `only rect, ellipse, poly
+and component commands and highlights take filled` — because those two draw
+nothing the flag could change; **`false` is accepted** on every kind, so a sender
+that writes it unconditionally is fine. The `highlight_*` calls are unaffected:
+each forces a kind that does take `filled`.
+
+**`width` and `height` are accepted as aliases of `w` and `h`.** The one
+parameter parser behind `debug_draw_set`, each `debug_draw_set_batch` item and
+all four `highlight_*` calls maps both spellings onto the same field, so they
+are indistinguishable afterwards: `highlight_tile` refuses `width` exactly as it
+refuses `w`. A call that sends both spellings gets no error — whichever comes
+later in the params map wins. `debug_draw_probe_pixels` has its own parser and
+does **not** take the aliases; it skips `width`/`height` as unknown keys, so
+`{x, y, width, height, color}` there leaves `w` and `h` at their default of 0
+and is refused with `debug_draw_probe_pixels: w and h must be 1..4096`.
+
 **Two further kinds exist and are deliberately not spellable as `kind`.**
 `entity` and `tile` appear in `debug_draw_list` output, but `debug_draw_set`
 rejects them with the ordinary `unknown kind` error. They carry semantics no
@@ -1027,6 +1215,16 @@ footprint sits on - so they are reached only through `highlight_entity`,
 `highlight_tile` and `highlight_area`, where every parameter is named for what
 it means and a wrong one is reported by name. Spelling them here would accept
 `{kind: "entity", x: 3, y: 4}` and draw something nobody asked for.
+
+**There is no `area` kind: `highlight_area` stores a `tile` command**, so an
+area lists as `kind: "tile"`, exactly like a `highlight_tile`. Both report
+`geom` as `[x, y, w, h]` in sub-tiles (256 per tile): the minimum corner
+(tile × 256) and the extent. A `highlight_tile` always has `w = h = 256`; an area has
+`w = 256 * <w tiles>` and `h = 256 * <h tiles>`. So `geom` tells an area apart
+only when it is larger than 1x1 — a 1x1 area and a tile on the same tile list
+identically. The only other difference is the auto key (`tile:…` versus
+`area:…`, see "Auto keys" below), and that exists only when the caller omitted
+`key`. A caller who needs to tell them apart reliably should choose its own key.
 
 `highlight_component` generates a key when you omit one, formatted
 **`comp:<iface>:<comp>`** — for example `comp:1473:5`. Decimal, no padding. That
@@ -1053,12 +1251,14 @@ not `text`; sending `text` to a `component` is rejected with
 command uses.
 
 That last one is the point of the semantic kinds. **A component's on-screen
-rect is recomputed by the client on every layout pass**, so a highlight that
-stored a rectangle would drift the moment the UI relaid out, the window
-resized, or a scrollpane moved. The agent stores the `(iface, comp)` pair and
-re-resolves the rect on the game thread once per tick. `debug_draw_list`
-reports the last resolved rect as `rect` alongside a `resolved` flag; a
-renderer skips an unresolved command rather than drawing a stale one.
+rect can change at any time**, so a highlight that stored a rectangle would drift
+the moment the UI relaid out, the window resized, or a scrollpane moved. The agent
+stores the `(iface, comp)` pair and refreshes the rect once per tick.
+`debug_draw_list` reports the last resolved rect as `rect` alongside a `resolved` flag; a
+renderer skips an unresolved command rather than drawing a stale one. A
+component row is screen space and still carries `needs_resolve: true` - see
+"`needs_resolve`" below for why that, and not `space`, is what makes
+`resolved` mean something.
 
 ### World space
 
@@ -1073,9 +1273,7 @@ compares method names only. This paragraph is the record.
 
 **Coordinates are integers everywhere** - this wire has no float field and the
 producer's writer has no float32 encoder, both deliberately. World coordinates
-are fixed-point **`tile * 256 + subtile`**. Note that the client's own scene
-graph uses 512 units per tile, exactly twice this; the agent owns that
-conversion in one function and nothing on the wire ever sees the 512.
+are fixed-point **`tile * 256 + subtile`**.
 
 **A world position is resolved to a screen position once per tick on the game
 thread** - the same retained/re-resolved contract `component` has, and for the
@@ -1096,12 +1294,11 @@ oblique camera angles. It shrinks correctly with distance.
 
 **`plane` (0..3) is accepted only in world space**; on a screen-space command
 it is refused with `only world space takes a plane` rather than ignored. It is
-currently honoured **by refusal**: the agent's only ground-height source is the
-local player's own elevation, so a command naming a different plane resolves
-`unavailable` rather than being drawn convincingly wrong at the player's floor.
-For the same reason a world position on a slope or a staircase is drawn at the
-player's height - correct horizontally, off vertically. An `entity` highlight
-is exempt, because an entity carries its own height; entity highlights are
+currently honoured **by refusal**: a command naming a plane other than the local
+player's resolves `unavailable` rather than being drawn convincingly wrong at the
+player's floor. A world position on a slope or a staircase is drawn at the
+player's height - correct horizontally, off vertically. An `entity` highlight is
+exempt from both: it is drawn at the entity's own height. Entity highlights are
 exact everywhere, which makes them the recommended path.
 
 #### `project` - four outcomes, not a bool
@@ -1111,7 +1308,7 @@ alongside `resolved`:
 
 | project | resolved | meaning |
 |---|---|---|
-| **n/a** | - | nothing was projected. Every screen-space command, **including `highlight_component`** - a component's rect is re-read from the live interface tree, not projected, so no camera is involved and no projection outcome describes it |
+| **n/a** | - | nothing was projected. Every screen-space command, **including `highlight_component`** - a component's rect is re-read from the live interface tree, not projected, so no camera is involved and no projection outcome describes it. **n/a** says nothing about whether the row is resolved: a component is screen space, is not projected, and is still resolved every tick. Read **needs_resolve** for that, not **project** or **space** |
 | **ok** | true | in front of the camera and inside the scene viewport |
 | **off_viewport** | true | in front of the camera, outside the viewport rect. The coordinates are **real and clampable** - negative values are normal - and are safe to draw an off-screen edge marker from |
 | **behind_camera** | false | no usable screen position exists: at or behind the camera plane, a NaN in the transform, or the near-clip blow-up |
@@ -1241,14 +1438,12 @@ style object, strip `font` for the shapes.
 
 **Two coordinate spaces meet here, and only one of them is pixels.** Screen-space
 draw commands are in the render surface's own pixels. A **component rect is
-not** — the client lays its interfaces out in a smaller logical space and scales
-that to fill the viewport, so the agent scales a resolved component rect by
-`surface / layout` before drawing it. Measured on a 4K display at 225% scaling:
-the ratio is identical in x and y at every window size and settles at the display
-scale once the window is large enough to stop the layout clamping at its
-~1024x600 floor. Consumers never see this — `debug_draw_list` reports the rect in
-layout units, exactly as `get_component` does — but anyone comparing a reported
-rect against a screenshot needs to know the factor exists.
+not**: it is in interface layout units, exactly as `get_component` reports it, and
+the agent scales it by `surface / layout` before drawing it. Measured on a 4K
+display at 225% scaling: the factor is identical in x and y at every window size,
+and equals the display scale once the window is large enough for a layout of more
+than about 1024x600. `debug_draw_list` reports the rect in layout units, so anyone
+comparing a reported rect against a screenshot needs to apply the factor.
 
 **A probe region can be addressed BY KEY instead of by coordinates.**
 `{key, color, source?, inset?}` probes wherever the named command's projection
@@ -1263,6 +1458,18 @@ that is currently resolved; anything else returns
 rather than a silent `0 of 0` that reads like a renderer fault. A Component's
 rect is deliberately not addressable this way: it is in interface layout space,
 not surface pixels, and the two are not distinguishable once returned.
+
+**Both forms bound the probed region to 1..4096 pixels per side.** With
+coordinates, `w` or `h` outside that range is refused with
+`debug_draw_probe_pixels: w and h must be 1..4096`; `x` and `y` are not
+bounded, and `inset` is ignored. With a key, the same bound is applied to the
+resolved rect after `inset` is taken off each side, and a rect that fails it is
+refused with `the resolved rect is too small for that inset`. That message is
+also what a resolved rect wider or taller than 4096 returns, so read it as
+"outside 1..4096 after inset", not only "too small". With a key, a negative
+`inset` is refused with `debug_draw_probe_pixels: inset must be >= 0`; with
+coordinates it is parsed but never checked or applied, so a negative one is
+accepted and has no effect.
 
 **Every reply carries `region`** - the `[x, y, w, h]` actually sampled.
 Redundant when you passed coordinates, and the whole point when you passed a
@@ -1370,10 +1577,15 @@ the counter**:
   returns before touching the store, so nothing is applied. But when an item is
   **structurally malformed**, the items *before* it have already been applied one
   by one; reading stops there and the call errors, leaving the store **partially
-  written** with no indication of how far it got — and the handler errors before
-  it writes its reply map, so the tally it had accumulated dies with the call: an
-  aborted batch carries no `count` at all, and that number is not recoverable
-  from the reply. Re-read the store with `debug_draw_list` rather than assuming.
+  written**. The error text is
+  `debug_draw_set_batch: malformed item at index <i>`, so **you learn the index
+  of the item that stopped the batch** — the items before it are in the store,
+  and the malformed one and everything after it are not. What the error does
+  *not* carry is the tally: the handler errors before it writes its reply map, so
+  an aborted batch has no `count` and no `dropped`, and how many of the earlier
+  items actually applied (some may have been refused on validation without
+  aborting) is not recoverable from the reply. Re-read the store with
+  `debug_draw_list` rather than assuming.
   The third outcome is per-item *validation* failure, which is not an envelope
   error at all: those answer a normal `{id, result}` with
   `{count, dropped, error}` — the number applied, the number refused, and the
@@ -1410,14 +1622,11 @@ to preserve if any of its inputs move:
 
 Two cross-checks confirm the derived number rather than producing it. It
 **covers the map**: the instance chunk descriptor (section 2.10) packs a source
-chunk Y in 11 bits and a chunk is 8 tiles, so the largest world tile the client
-itself can name is 2048 x 8 = 16384 - half the bound, 2x headroom. And it
-**survives float32**: the projection takes floats, a wire coordinate is doubled
-into the client's 512-per-tile scene units on the way in, and 2^23 x 2 = 2^24
-is exactly the largest magnitude at which float32 still represents every
-integer. One power of two more and the far corner of the map would quantise,
-putting a marker up to a sub-tile off with nothing to indicate it. That is why
-the bound is not rounded up "to be safe".
+chunk Y in 11 bits and a chunk is 8 tiles, so the largest world tile a
+descriptor can name is 2048 x 8 = 16384 - half the bound, 2x headroom. And it
+**survives float32**: the projection takes floats, and float32 represents every
+coordinate within this bound exactly, so a marker is never moved by rounding on
+the way in.
 
 **Do not merge them.** Raising the screen bound to fit a world coordinate
 widens by 8x the exact check that catches a bad projection, and makes one
@@ -1438,12 +1647,56 @@ collection rotates, so nothing is starved — and `debug_draw_stats.resolve_over
 counts the ticks on which that happened. A non-zero value means some highlight
 geometry is lagging the game by a tick or more.
 Each `debug_draw_list` item carries `key`, `kind`, `space`, `plane`, `project`,
-`color`, `thickness`, `z`, `filled`, `closed`, `geom`, `resolved`, `rect`,
-`ttl_ms`, `font` and `text`. `text` is populated for `text` commands and for
-the label on a `component`, `entity` or `tile` highlight, and is empty for
-every other kind. `plane` is 0 for screen-space commands. `project` is `n/a`
-for screen-space commands and one of the four world outcomes otherwise - see
+`color`, `thickness`, `z`, `filled`, `closed`, `geom`, `needs_resolve`,
+`resolved`, `rect`, `ttl_ms`, `font` and `text`. `text` is populated for
+`text` commands and for the label on a `component`, `entity` or `tile`
+highlight, and is empty for every other kind. `plane` is 0 for screen-space
+commands. `project` is `n/a` for screen-space commands and one of the four
+world outcomes otherwise - see
 "World space" above, and read it rather than collapsing it into `resolved`.
+
+#### `needs_resolve` - whether `resolved` is a health bit for this row
+
+**Check `needs_resolve` before you read `resolved` as a health bit.** It is
+`true` when the agent has to re-derive the command's geometry on the game
+thread every tick, and that is exactly when `resolved` and `rect` mean
+something. The rule is:
+
+- the kind is `component`, `entity` or `tile` (it names a thing, so the agent
+  has to ask the game where that thing is), **or**
+- `space` is `world`, whatever the kind (it has to be projected, because the
+  camera moves).
+
+`highlight_component` is the case worth naming. It is screen space and it
+still resolves: its row has `space: "screen"`, `project: "n/a"` and
+`needs_resolve: true`. So neither `space` nor `project` can stand in for this
+field.
+
+**When `needs_resolve` is `false`, the command is drawn straight from `geom`.**
+That covers every screen-space `rect`, `line`, `ellipse`, `poly` and `text`.
+The agent never resolves such a command, so `resolved: false` and
+`rect: [0, 0, 0, 0]` are its correct, working state, not a failure. A consumer
+that reports those rows as "unresolved" is reporting a fault on a drawing that
+is on screen. When `needs_resolve` is `true`, `resolved: false` is real once
+the command has had a resolver tick: the target is gone, off this floor, not
+yet in the scene, or behind the camera (read `project` for which). Two cases
+are transient rather than faults. A command just set reads `resolved: false`
+until the next game tick resolves it. A command deferred past
+`kMaxResolveTargets` keeps its previous state (`false` if it has never
+resolved) for a tick or more, which `debug_draw_stats.resolve_overflow`
+counts (see the cap note above). A health check should allow a tick before
+it flags a row.
+
+`needs_resolve` adds no new state. The agent computes it from `kind` and
+`space` with the same predicate its resolver uses to pick commands each tick,
+so it cannot disagree with what the resolver actually does.
+
+**It is newer than the rest of the row, so treat it as optional.** It was added
+without a protocol-version bump, because it is an extra key in an RPC reply and
+the SHM layout did not move. An agent at the same protocol version that
+predates the field omits it. A consumer that finds no `needs_resolve` key
+should derive it from `kind` and `space` with the rule above, and must not
+treat a missing key as `false`.
 
 `debug_draw_list` is **paged** — `limit` defaults to and is capped at 128 rows,
 which is what keeps the one response on this wire that could otherwise approach
@@ -1472,19 +1725,178 @@ whose dirty region is empty is processed without uploading anything, so they
 differ in normal operation. `frames_undelivered` is their difference, reported
 as a diagnostic rather than a verdict.
 
+#### Plugin UI — `ui.*`
+
+Native game components, the kind the client's own plugin `ui` module makes,
+created and driven by a caller through the agent. The client draws them itself,
+with its own z-order, scaling and styling. This is an opt-in, additional UI
+route; debug drawing is unchanged. Additive over the RPC pipe; agents without it
+answer `method not found`.
+
+- `ui.get_component {iface, comp, key?}` → handle map with `jagex: true`: a
+  handle on an existing game component, usable only as a `ui.create` parent and
+  a `ui.get` target.
+- `ui.create {parent, type, category?, dynamic?, props?}` → handle map with
+  `jagex: false`. `type` is one of `canvas`, `rectangle`, `line`, `text`,
+  `layer`, `button`, `check`, `input_field`, `slider`, `combo_field`, `list`,
+  `panel`, `grid`; `sprite` and `model` are refused as not supported yet.
+  `category` is 1..234 (0 is refused) and defaults to the parent's own, or 1;
+  `dynamic` defaults to the parent's next free id. An occupied key is refused,
+  never replaced.
+- `ui.set {handle, props}` → `{applied: true}`. Every value is range-checked;
+  an unknown or refused prop fails the whole call and applies nothing.
+- `ui.get {handle, keys?}` → handle map plus readback: `x`, `y`, `width`,
+  `height` (post-layout, parent-relative), `rgba`, `visible`, `restricted`,
+  `clickthrough`, `enabled`, the per-type props below, and `content` only when
+  `keys` is `["content"]` (refused on a restricted field). The readback also
+  carries diagnostic keys that may change.
+- `ui.canvas {handle, ops}` (≤ 128 ops) → `{num_elements}`. Each op is a map
+  `{op, <args>}` with named int arguments, colours `0xRRGGBBAA`:
+  `line {x, y, end_x, end_y, thickness, rgba}`,
+  `outline {x, y, width, height, thickness, rgba}`,
+  `rect {x, y, width, height, rgba}`,
+  `gradient_h` / `gradient_v {x, y, width, height, rgba_start, rgba_end}`,
+  `triangle {x0, y0, x1, y1, x2, y2, rgba}`, `clear`, `undo`. A canvas holds at
+  most 4096 elements; a batch that would pass that is refused before its first
+  op.
+- `ui.order {handle, to: "front" | "back"}` → `{}`.
+- `ui.destroy {handle}` → `{freed}`; `ui.destroy_all` → `{destroyed}`;
+  `ui.list` → `{handles: [handle map]}`. All three see only the caller's own.
+- `ui.subscribe {handle, hook}` → `{subscribed: true}` and
+  `ui.unsubscribe {handle, hook}` → `{unsubscribed}` (false when it was not
+  subscribed). Events arrive on the `ui.event` topic (§4.5).
+- `ui.blur {handle}` → `{blurred}`, for an `input_field`: false when it did not
+  have focus.
+
+**Handle map:** `{handle, type, type_name, iface, comp, key, parent, jagex,
+quarantined}`. `handle` is an opaque u64, never reused; 0 is never valid.
+`iface`/`comp` name the static component (a dynamic child reports its static
+ancestor's), `key` is the dynamic child key or -1, and `parent` is 0 for a game
+component. `type_name` is `line`, `rectangle`, `text`, `canvas`, `button`,
+`check`, `list`, `input_field`, `slider`, `combo_field`, `layer`, `panel`,
+`grid` or `other`.
+
+**Props.** On every type: `x`, `y`, `width`, `height` (ints; `x_parent_pc`,
+`x_self_pc`, `y_parent_pc`, `y_self_pc`, `width_pc`, `height_pc` need their base
+prop in the same call), `rgba`, `clickthrough`, `enabled`. Per type: `line_width`,
+`line_invert` (line); `fill`, `outline_thickness` (rectangle); `text` (text, <
+1024 bytes UTF-8); `label`, `can_toggle`, `toggled` (button); `checked` (check);
+`content`, `filter` (`none`, `alphanumeric`, `numeric`, `quantity`,
+`numbers_as_text`), `max_length` (1..9999) and `stylesheet` (input_field);
+`min`, `max`, `step`, `ticks` (all four together) and `value` (slider);
+`entries` (`[{id, text}]`, ≤ 256, unique ids) and `selected` (combo_field: an id
+or -1; list: an id array within `selection_limit`, 1..255) for combo_field and
+list; `vertical` (panel). Op, drag, target and similar interaction configs are
+refused on every agent component (`ui: prop forbidden on agent components`);
+`hidden`, `font`, `sprite` and a few others are refused as not supported yet.
+`ui.set` does not raise `onselectionchanged`; an `input_field` `content` set
+does raise `oncontentchanged`, after the call returns.
+
+**Hooks** (`ui.subscribe`), with their event `args`:
+
+| Hook | Types | args |
+|---|---|---|
+| onclick, onrelease, onmouseover, onmouseleave | all | [x, y], component-relative |
+| onbuttonpressed | button, check | [current, previous], 0/1 |
+| oncontentchanged | input_field | [reason, content]: reason 0 change, 1 error, 2 submit, 3 submit on Escape, 4 submit on focus loss; content nil on a restricted field |
+| onselectionchanged | slider | [value, 1] |
+| onselectionchanged | combo_field, list | [entry_id, event]: event 0 deselected, 1 selected, 2 max selected, 3 not selectable |
+
+Any other hook name is refused, as is a hook that does not fit the type.
+
+**Rules.**
+
+- **Ownership is per connection.** A handle works only on the connection that
+  made it; another connection's handle is `unknown handle`. When a connection
+  closes, every component it created is destroyed, and when the agent stops,
+  every agent-created component is destroyed.
+- **Game components are parents only.** `ui.set`, `ui.canvas`, `ui.order`,
+  `ui.destroy` and `ui.subscribe` on a `jagex: true` handle are refused.
+- **Handles are re-checked every tick.** One whose component is gone is
+  invalidated, announced on `ui.event` with `hook: "destroyed"`, and calls on it
+  then fail with `unknown handle`.
+- **Server op flags.** An agent component that would carry server-set op flags
+  is destroyed at once: `ui.create` fails with `component inherited server op
+  flags; destroyed`, and an existing handle is invalidated with reason
+  `server_events`. If the flags cannot be read, the same happens with
+  `interface manager unreadable` / reason `interface_unreadable`.
+- **Quarantine.** If a removal does not take, the handle stays listed with
+  `quarantined: true` and the agent retries every tick. Every verb except
+  `ui.unsubscribe` refuses a quarantined handle, and it gets no hook events.
+- **Input focus.** A user's click on an agent `input_field` focuses it inside the
+  client, and while it is focused the game's keys go to the field. `ui.blur` a
+  field when you are done with it. The agent never focuses a field itself.
+
+Three Release-build `_debug.*` methods support tests of this route, not
+scripts: `_debug.ui_drop_everything` → `{released}` destroys every
+connection's components, as agent unload does; `_debug.ui_set_notify` takes and
+returns what `ui.set` does, but a slider `value` and a combo or list `selected`
+raise `onselectionchanged`; `_debug.ui_guard_stats {reset?: bool}` returns a map
+of the route's diagnostic counters, zeroed after the read when `reset` is true.
+
+#### Debug-build diagnostics
+
+Each of these is registered only in Debug agent builds and is for the agent's own
+test scenarios, not for scripts. Shapes are given so a tool can display them; they
+can change without notice.
+
+- `_debug.ui_click {handle, wait?, dry_run?, delay_ticks?, ...}` →
+  `{seq, x, y, result, press_state}`, or `{ok, refusal, cursor_blocker}` with
+  `dry_run`. One test press at the centre of the caller's own plugin-UI
+  component; refused with a reason naming the blocking component when anything
+  else could receive the press.
+- `_debug.ui_guard_probe {handle, path}` → `{}`. Test probe for the plugin-UI
+  route.
+- `_debug.unload` → `{unloading: true}`. Unloads the agent cleanly; the reply is
+  written before teardown.
+- `_debug.hook_refusal_probe {reason}` → `{reason, recorded, site}`. Self-test
+  of the refusal records in `rpc.agent_health`; it has no lasting effect on the
+  client.
+- `_debug.perf_stall {us}` → `{us}`. Adds a fixed per-tick delay (0 = off,
+  capped at 20000) as a positive control for frame-time measurement.
+- `_debug.loc_latency {armed?}` → `{armed, pending, changes, matched, dropped,
+  last_ticks, max_ticks, mean_ticks}`. Latency probe for scene-object updates.
+- `_debug.perf_legacy {on}` → `{on}`. Before/after switch for performance
+  comparisons.
+- `_debug.packet_order {since?, direction?, entries?}` → a map of ordering
+  counters plus up to `entries` raw entries. Test diagnostic for action
+  dispatch order.
+- `_debug.escort_fault {fault}` → `{accepted}`. Test switch that forces every
+  action dispatch to fail until `none` clears it.
+- `_debug.focus_echo {arm?}` → `{armed}`. Test switch for focus reporting.
+- `_debug.click_plan {action_id, param1, param2, param3}` → `{shape, ...}`.
+  Read-only: how the agent would click for that action now.
+- `_debug.type_list {list: "obj" | "loc", id}` → a diagnostic map. Read-only.
+- `_debug.box_check {rounds, timeout_ms?}` (`rounds` 1..64, timeout default
+  10000 ms) → `{done, rounds, parented, kinds}`. Read-only check of the agent's
+  entity bounding boxes against the client's; blocks until done or timed out.
+- `_debug.ground_ops_census {reset?, clear_memo?, pick_near?, since_clears?}` →
+  a diagnostic census map. Read-only apart from the resets it is asked for.
+- `_debug.current_world` → `{read, world_id, host, host_world}`. The current
+  world's id and host, plus the world number parsed from the host (-1 if it does
+  not parse). `read` is false, with -1 / `""`, when the read did not run.
+
 ### 4.5 Broker topics
 
 Subscribe with `_debug.subscribe({topics: [...]})`; matching frames then arrive
 as push envelopes. Only subscribed connections receive pushes, so a client that
 never subscribes is unaffected.
 
-The broker is topic-agnostic — it relays whatever is published. Two topics are
+The broker is topic-agnostic — it relays whatever is published. Three topics are
 in use:
 
 - **`rpc.tap`** — emitted by the agent for every processed RPC.
   `{method, id, t_us, dur_us, params, reply}`, where `params`/`reply` are
   verbatim MsgPack. `_debug.*` calls are excluded so subscribe traffic doesn't
   echo.
+- **`ui.event`** — emitted by the agent for plugin-UI handles (§4.4, Plugin UI),
+  **only to the connection that owns the handle**, and only if it subscribed to
+  `ui.event`. Two shapes: `{handle, hook: "destroyed", reason}` with `reason`
+  one of `parent_gone`, `removed`, `server_events`, `interface_unreadable`
+  (needs no `ui.subscribe`; not sent for the caller's own `ui.destroy` /
+  `ui.destroy_all`, nor when the owning connection closes), and
+  `{handle, hook, args}` for a hook the owner `ui.subscribe`d. An event caused
+  by an agent call arrives **after** that call's reply.
 - **`script.context`** — published by scripting hosts, not the agent.
   `{script, connection?, t_us, kind, ...}` with `kind` one of `state`, `trace`,
   `annotation`.
@@ -1524,30 +1936,28 @@ Additive over the pipe; every component map carries them:
 
 | Key | Type | Meaning |
 |---|---|---|
-| `visible` | bool | The component's own visibility: its slot flag byte is 0. |
+| `visible` | bool | The component's own visibility: `slot_flags` is 0. |
 | `visible_global` | bool | Visible at every level up to a root, crossing into the host of a mounted sub-interface, with each interface loaded. "On screen." |
-| `slot_flags` | int | The raw u8 behind `visible`; -1 when no slot was found (not visible) or the channel cannot read it. |
-| `parent_global` | int | `(iface << 16) \| comp` of the parent the client walks next, -1 if none. |
+| `slot_flags` | int | The raw u8 behind `visible`; -1 when there is no value for the component (not visible). |
+| `parent_global` | int | `(iface << 16) \| comp` of the next parent up; for an interface root, the host component it is mounted on. -1 if none. |
 | `scrollable` | bool | True only on a Layer (category 1). |
 | `scroll_x`, `scroll_y` | int | Clamped to `[0, max(scroll_w, w) - w]`; 0 on non-layers. |
 | `scroll_w`, `scroll_h` | int | Content size; 0 on non-layers. |
 
 **`hidden` changed meaning with these keys:** it is now `visible ? 0 : 1` for
-every category, from the client's own visibility byte, and `-1` only for "not
-found" (`iface == -1`) or a client channel without the offsets. Before, it was a
-text-region flag that read `-1` on every category without text (and was wrong
-for at least the run-orb text). `hidden == 1` still means hidden.
+every category, and `-1` only for "not found" (`iface == -1`). Before, it read
+`-1` on every category without text (and was wrong for at least the run-orb text).
+`hidden == 1` still means hidden.
 
 `find_component_at` returns only components that are on screen: it skips every
 node whose `visible_global` is false, and with it everything that node contains.
 
-**On a client channel without the visibility offsets** (today: the beta
-channel, whose offsets for these reads are not established), every component
-reports `slot_flags = -1`, `hidden = -1`, `visible = true`,
-`visible_global = true` and `parent_global = -1`, and `scrollable = false` with
-zero scroll values. The agent never reads the underived bytes; the values are a
-documented "unknown", which keeps every component pickable and visible to a
-consumer filter, as before v24.
+**When the keys cannot be read.** A component that was found but whose own
+visibility cannot be read counts as not visible: `slot_flags = -1`,
+`visible = false`, `visible_global = false` and `hidden = 1`. A component that was
+not found (`iface == -1`) reports `slot_flags = -1`, `visible = false`,
+`visible_global = false`, `hidden = -1` and `parent_global = -1`, and
+`scrollable = false` with zero scroll values.
 
 ---
 
