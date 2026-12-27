@@ -86,7 +86,8 @@ it; `wire/PROTOCOL.md` is the normative description.
   debugger shares for round-trip RPC (Interface, Var Watcher, Obj Vars,
   Action History, Session). Connect / disconnect tracked in
   `App::UpdateRpcConnection`, mirroring the shared `App::tap` for push.
-  Keeps the debugger at a single request/reply pipe slot.
+  Keeps the debugger at a single request/reply pipe slot, plus one more once
+  the RPC console, which has a client of its own, is opened.
 - **Var Watcher.** Panel that polls watched varp / varc-int / varc-string
   ids over the batched read RPCs (`get_varps` / `get_varcs_*`) and flashes a
   row on change. Varbits have no read RPC, so varbit rows update only from
@@ -102,7 +103,7 @@ it; `wire/PROTOCOL.md` is the normative description.
 
 - **Debug Draw panel.** `panels/DebugDrawPanel.cpp` — the hand driver for the
   agent's retained draw store. Polls `debug_draw_list` through the shared RPC
-  client and drives all nine `debug_draw_*` methods plus the four highlight
+  client and drives all eight `debug_draw_*` methods plus the four highlight
   helpers by hand. The store is **not** in shared memory and nothing about it
   moves `kProtocolVersion`; it is entirely additive over the pipe.
 - **Draw store.** The agent-side set of retained draw commands, keyed on
