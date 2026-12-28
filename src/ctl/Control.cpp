@@ -4,6 +4,7 @@
 #include "ctl/Commands.h"
 #include "ctl/SelfJson.h"
 
+#include "app/AgentFrame.h"
 #include "app/App.h"
 #include "attach/ProcessList.h"
 #include "log/Log.h"
@@ -123,7 +124,9 @@ std::string HandleLine(app::App &a, const std::string &line)
 
 bool OpenSession(app::App &a, DWORD pid)
 {
-    if (!a.session.Open(pid))
+    const bool isOpen = a.session.Open(pid);
+    app::FollowSession(a);
+    if (!isOpen)
     {
         a.ctl.attachStatus = Utf8(a.session.LastError());
         return false;
@@ -343,6 +346,10 @@ bool CmdAttach(app::App &a, const JsonValue &args, JsonValue &out, std::string &
     a.ctl.isAttachPending = true;
     a.ctl.lastAttachTry   = 0;
     TryAttach(a);
+    if (!a.session.IsOpen())
+    {
+        app::FollowSession(a);   // {auto: true} may have found nothing to open
+    }
     Put(out, "attached", JBool(a.session.IsOpen()));
     Put(out, "pid", a.session.IsOpen() ? JInt(a.session.Pid()) : JNull());
     Put(out, "attach_status", a.ctl.attachStatus.empty() ? JNull() : JStr(a.ctl.attachStatus));
@@ -353,6 +360,7 @@ bool CmdDetach(app::App &a, const JsonValue &, JsonValue &out, std::string &)
 {
     a.ctl.isAttachPending = false;
     a.session.Close();
+    app::FollowSession(a);
     a.events.Reset();
     Put(out, "attached", JBool(false));
     return true;

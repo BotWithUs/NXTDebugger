@@ -58,10 +58,10 @@ struct App
     // issues round-trip RPCs (Interfaces, Var Watcher, Obj Vars, Action
     // History, Session Health) calls through this one client so the debugger
     // spends a single pipe slot on all of them — same rationale as the shared
-    // tap above. Connect / disconnect tracked here in Update()
-    // (UpdateRpcConnection), mirroring the SHM attach. RpcClient serialises one
-    // Call at a time on the UI thread, so sharing it across panels in a frame
-    // is safe by construction.
+    // tap above. Connect / disconnect tracked by FollowSession
+    // (AgentFrame.h): every frame, and at every attach and detach. RpcClient
+    // serialises one Call at a time on the UI thread, so sharing it across
+    // panels in a frame is safe by construction.
     rpc::RpcClient        rpc;
     DWORD                 rpcConnectedPid = 0;
 

@@ -79,7 +79,7 @@ struct LayerSyncState
     std::unordered_map<int32_t, std::pair<int32_t, int32_t>>  locSizes;
 };
 
-// Once per frame BEFORE App::rpc follows a detach / pid change: while the old
+// Every time BEFORE App::rpc follows a detach / pid change: while the old
 // connection is still open, clear what it drew.
 void ReleaseLayersOnDetach(app::App &a);
 

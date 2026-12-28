@@ -186,22 +186,121 @@ void TestDetachClearsLayers()
     s.h.Frame();
     CheckEq("detach: a draw is on screen", TotalSentDraws(s.h.a.layers), 1);
 
+    s.h.agent.TakeCalls();
     const JsonValue reply = s.Ask("{\"cmd\":\"detach\"}");
     CheckStr("detach: ok", Text(reply, "ok"), "true");
     CheckStr("detach: reports detached", Text(reply, "attached"), "false");
     CheckTrue("detach: session closed", !s.h.a.session.IsOpen());
 
-    s.h.agent.TakeCalls();
-    s.h.Frame();
     const std::vector<AgentCall> calls = s.h.agent.TakeCalls();
     const JsonValue *keys = calls.empty() ? nullptr : calls.front().params.Find("keys");
-    CheckEq("next frame: one call", static_cast<long long>(calls.size()), 1);
-    CheckEq("next frame: it is a clear",
+    CheckEq("detach: one call", static_cast<long long>(calls.size()), 1);
+    CheckEq("detach: it is a clear",
             static_cast<long long>(CountCalls(calls, "debug_draw_clear")), 1);
-    CheckStr("next frame: clears the sent key",
+    CheckStr("detach: clears the sent key",
              keys != nullptr && keys->arrVal.size() == 1 ? keys->arrVal[0].AsString() : "", kNpcKey);
-    CheckEq("next frame: sent maps empty", TotalSentDraws(s.h.a.layers), 0);
-    CheckTrue("next frame: agent connection dropped", !s.h.a.rpc.IsConnected());
+    CheckEq("detach: sent maps empty", TotalSentDraws(s.h.a.layers), 0);
+    CheckTrue("detach: agent connection dropped", !s.h.a.rpc.IsConnected());
+}
+
+std::string AttachLine(DWORD pid)
+{
+    return "{\"cmd\":\"attach\",\"pid\":" + std::to_string(pid) + "}";
+}
+
+// Attached and connected with one draw on screen, then the connection is put on
+// record as another pid's: only this process may be opened, so that is the
+// previous client. Returns its connection number, 0 when the setup failed.
+int SetupWithPreviousClient(ControlSession &s)
+{
+    s.h.Layer(LayerId::Npc).isEnabled = true;
+    if (!s.Setup())
+    {
+        return 0;
+    }
+    s.h.Frame();
+    const std::vector<AgentCall> calls = s.h.agent.TakeCalls();
+    CheckTrue("  a draw is on screen", !calls.empty() && TotalSentDraws(s.h.a.layers) == 1);
+    s.h.a.rpcConnectedPid = GetCurrentProcessId() + 1;
+    s.h.a.interfaceView.boxes.resize(3);
+    return calls.empty() ? 0 : calls.back().connection;
+}
+
+// The methods called on one connection, in order, joined with commas.
+std::string MethodsOn(const std::vector<AgentCall> &calls, int connection)
+{
+    std::string methods;
+    for (const AgentCall &call : calls)
+    {
+        if (call.connection == connection)
+        {
+            methods += (methods.empty() ? "" : ",") + call.method;
+        }
+    }
+    return methods;
+}
+
+// Requests handled after an attach and before the next agent frame. No Frame()
+// between them: that is the state the panels run in, too.
+void TestAttachLeavesThePreviousClient()
+{
+    ControlSession s;
+    const int      previous = SetupWithPreviousClient(s);
+    if (previous == 0)
+    {
+        return;
+    }
+    const std::string query =
+        "{\"cmd\":\"rpc\",\"method\":\"get_varps\",\"params\":{\"ids\":[5]}}";
+    CheckStr("attach: attached", Text(s.Ask(AttachLine(GetCurrentProcessId())), "attached"), "true");
+    CheckEq("attach: previous boxes gone",
+            static_cast<long long>(s.h.a.interfaceView.boxes.size()), 0);
+    s.Ask(query);
+    s.Ask("{\"cmd\":\"watch\",\"varp\":5}");
+    CheckStr("attach: previous client only sees its layers cleared",
+             MethodsOn(s.h.agent.TakeCalls(), previous), "debug_draw_clear");
+
+    CheckTrue("attach: new connection comes up", s.h.FrameUntilConnected());
+    s.h.agent.TakeCalls();
+    CheckStr("attach: query answered", Text(s.Ask(query), "ok"), "true");
+    const std::vector<AgentCall> calls = s.h.agent.TakeCalls();
+    CheckTrue("attach: query reached the new connection",
+              CountCalls(calls, "get_varps") > 0 && MethodsOn(calls, previous).empty());
+}
+
+// A failed attach has still closed the old session. No section is ever published
+// for the System process, so opening pid 4 fails.
+void TestFailedAttachLeavesThePreviousClient()
+{
+    ControlSession s;
+    const int      previous = SetupWithPreviousClient(s);
+    if (previous == 0)
+    {
+        return;
+    }
+    CheckStr("failed attach: not attached", Text(s.Ask(AttachLine(4)), "attached"), "false");
+    CheckTrue("failed attach: connection dropped", !s.h.a.rpc.IsConnected());
+    CheckEq("failed attach: previous boxes gone",
+            static_cast<long long>(s.h.a.interfaceView.boxes.size()), 0);
+    CheckStr("failed attach: previous client only sees its layers cleared",
+             MethodsOn(s.h.agent.TakeCalls(), previous), "debug_draw_clear");
+}
+
+void TestAttachToTheSameClientKeepsItsLayers()
+{
+    ControlSession s;
+    s.h.Layer(LayerId::Npc).isEnabled = true;
+    if (!s.Setup())
+    {
+        return;
+    }
+    s.h.Frame();
+    s.h.agent.TakeCalls();
+    CheckStr("same client: attached", Text(s.Ask(AttachLine(GetCurrentProcessId())), "attached"),
+             "true");
+    CheckTrue("same client: still connected", s.h.a.rpc.IsConnected());
+    CheckEq("same client: draws kept", TotalSentDraws(s.h.a.layers), 1);
+    CheckEq("same client: nothing sent", static_cast<long long>(s.h.agent.TakeCalls().size()), 0);
 }
 
 // One pump with the attach retry due, whatever its 3 s throttle says.
@@ -238,6 +337,8 @@ void TestDetachCancelsPendingAttach()
     s.h.a.ctl.isAttachPending = true;
     PumpWithRetryDue(s.h);
     CheckTrue("pending attach: would have bound without the detach", s.h.a.session.IsOpen());
+    CheckTrue("pending attach: connection follows in the same frame",
+              nxtdbg::app::IsAgentFrameCurrent(s.h.a));
 }
 
 // A null window makes the WM_CLOSE a message to this thread, nobody else's.
@@ -284,6 +385,9 @@ int main()
         { "nested args", TestNestedArgs },
         { "disabled opens no pipe", TestDisabledOpensNoPipe },
         { "detach clears layers", TestDetachClearsLayers },
+        { "attach leaves the previous client", TestAttachLeavesThePreviousClient },
+        { "failed attach leaves the previous client", TestFailedAttachLeavesThePreviousClient },
+        { "attach to the same client keeps its layers", TestAttachToTheSameClientKeepsItsLayers },
         { "detach cancels a pending attach", TestDetachCancelsPendingAttach },
         { "quit", TestQuit },
     });

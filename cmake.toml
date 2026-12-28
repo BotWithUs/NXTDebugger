@@ -520,6 +520,37 @@ private-compile-options = [
 ]
 link-libraries = ["user32", "shell32", "advapi32", "shlwapi", "psapi"]
 
+# --- nxt_debugger_interface_panel_tests (ctest) ---
+# The Interfaces panel's tree fetching and picking, on the same fixture. The test
+# includes src/panels/InterfacePanel.cpp to reach its internals, so ImGui and the
+# theme are linked for the drawing code, but no context or window is ever made.
+[target.nxt_debugger_interface_panel_tests]
+type = "executable"
+sources = [
+    "tests/InterfacePanelTests.cpp",
+    "src/app/Theme.cpp",
+    "src/overlay/InterfaceOutline.cpp",
+    "src/wire/OpenIface.cpp",
+]
+headers = ["tests/support/FakeAgent.h", "tests/support/Harness.h"]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+link-libraries = ["nxt_debugger_test_core"]
+cmake-after = """
+target_sources(nxt_debugger_interface_panel_tests PRIVATE
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+cmake_language(DEFER CALL set_tests_properties interface-panel
+    PROPERTIES TIMEOUT 60)
+"""
+
+[[test]]
+name = "interface-panel"
+command = "$<TARGET_FILE:nxt_debugger_interface_panel_tests>"
+
 # --- nxt_debugger_layersync_tests (ctest) ---
 # The overlay frame driver (src/overlay/LayerSync.cpp) against a fake agent the
 # test hosts for its own pid.

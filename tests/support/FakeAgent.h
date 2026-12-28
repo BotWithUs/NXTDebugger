@@ -28,6 +28,7 @@ struct AgentCall
 {
     std::string method;
     JsonValue   params;
+    int         connection = 0;   // which accepted connection it came in on
 };
 
 class FakeAgent
@@ -74,6 +75,13 @@ public:
     {
         std::lock_guard lock(mutex);
         refusals[method] = error;
+    }
+
+    // The result `method` returns from now on, instead of an empty map.
+    void Answer(const std::string &method, JsonValue result)
+    {
+        std::lock_guard lock(mutex);
+        answers[method] = std::move(result);
     }
 
     // Every batch reply reports one item dropped, for `error`.
@@ -128,6 +136,7 @@ private:
     {
         while (Accept())
         {
+            ++connection;
             while (IsOwnClient() && ServeOne())
             {
             }
@@ -172,7 +181,8 @@ private:
         {
             return false;
         }
-        AgentCall call{ method->AsString(), params != nullptr ? *params : JsonValue{} };
+        AgentCall call{ method->AsString(), params != nullptr ? *params : JsonValue{},
+                        connection };
         return SendReply(*id, Record(std::move(call)));
     }
 
@@ -194,6 +204,10 @@ private:
             {
                 nxtdbg::ctl::Put(result, "error", nxtdbg::ctl::JStr(dropError));
             }
+        }
+        if (const auto answer = answers.find(call.method); answer != answers.end())
+        {
+            result = answer->second;
         }
         calls.push_back(std::move(call));
         if (refusal != refusals.end())
@@ -225,8 +239,10 @@ private:
     OwnedHandle                        pipe;
     std::mutex                         mutex;
     std::map<std::string, std::string> refusals;
+    std::map<std::string, JsonValue>   answers;
     std::string                        dropError;
     std::vector<AgentCall>             calls;
+    int                                connection = 0;   // the server thread's only
     std::jthread                       server;   // last: joined before the rest goes
 };
 
