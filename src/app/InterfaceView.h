@@ -8,10 +8,10 @@ namespace nxtdbg::app
 // One component's box, in INTERFACE UNITS as the agent reports them: absolute,
 // from the root interface's top-left. Not pixels -- the two differ whenever the
 // game's UI is scaled, and overlay::ToClientPixels converts at draw time.
-// Published by the Interfaces panel — the sole writer — from the component tree
-// it already fetched over RPC, and consumed read-only by the transparent
-// OverlayWindow. Mirrors only the box-relevant fields of the panel's internal
-// Comp, not its full identity/content set.
+// Published by the Interfaces panel from the component tree it already fetched
+// over RPC, reset by the agent frame on a pid change, and consumed read-only by
+// the transparent OverlayWindow. Mirrors only the box-relevant fields of the
+// panel's internal Comp, not its full identity/content set.
 struct OverlayBox
 {
     int32_t x        = 0;

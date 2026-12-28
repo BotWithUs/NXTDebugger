@@ -208,6 +208,11 @@ void TestLayoutReplyMalformed()
     CheckStr("the whole reply", Decoded(cut), "1067x600");
     cut.pop_back();
     CheckStr("cut in the last value", Decoded(cut), "0x0");
+    std::vector<uint8_t> cutLater =
+        Reply({ { "iface", 1477 }, { "w", 1067 }, { "h", 600 }, { "x", 3 } });
+    CheckStr("the whole reply, size not last", Decoded(cutLater), "1067x600");
+    cutLater.pop_back();
+    CheckStr("cut after a complete size", Decoded(cutLater), "0x0");
     // {iface: 5, w: "x", h: 6}
     CheckStr("width is a string", Decoded({ 0x83, 0xA5, 'i', 'f', 'a', 'c', 'e', 0x05,
              0xA1, 'w', 0xA1, 'x', 0xA1, 'h', 0x06 }), "0x0");

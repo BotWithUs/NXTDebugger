@@ -304,8 +304,8 @@ PanelState &State()
     return s;
 }
 
-// The tree and the layout size its rects are measured in go together: neither
-// may outlive the other.
+// Drops the layout size with the tree: it must not outlive the rects it was read
+// for. The tree can outlive the size, and is then listed but not outlined.
 void ClearTree(PanelState &s)
 {
     s.tree.clear();
@@ -499,11 +499,12 @@ app::LayoutSize CallLayoutSize(PanelState &s)
 
 // Every tree fetch goes through here, so the layout size always comes from the
 // same refresh as the tree. The old size is dropped first: a failed read must
-// leave none.
+// leave none. An empty tree has nothing to place, and is also what a stalled game
+// thread answers, so it does not cost a second blocking call.
 void RefreshTree(PanelState &s, int32_t iface)
 {
     s.layout = {};
-    if (CallTree(s, iface))
+    if (CallTree(s, iface) && !s.tree.empty())
     {
         s.layout = CallLayoutSize(s);
     }
@@ -1142,11 +1143,12 @@ void DrawPaneSelected(app::App &a, PanelState &s)
 
 // Mirror the box-relevant slice of the freshly-fetched tree into the shared
 // App view-model so the external overlay can paint it. Sole writer of
-// app::App::interfaceView, apart from the reset on a pid change. Cheap: a shallow copy of a few hundred small PODs,
-// piggybacking on data RefreshTree already fetched — no RPC here. The agent
-// reports x/y as absolute interface units (it accumulates the parent chain and
-// the sub-interface mount offset producer-side), so boxes copy x/y/w/h verbatim;
-// the overlay scales them by `layout` when it knows the game's client size.
+// app::App::interfaceView, apart from the reset on a pid change. Cheap: a shallow
+// copy of a few hundred small PODs, piggybacking on data RefreshTree already
+// fetched — no RPC here. The agent reports x/y as absolute interface units (it
+// accumulates the parent chain and the sub-interface mount offset producer-side),
+// so boxes copy x/y/w/h verbatim; the overlay scales them by `layout` when it
+// knows the game's client size.
 void PublishOverlayView(app::App &a, PanelState &s)
 {
     app::InterfaceView &v = a.interfaceView;
