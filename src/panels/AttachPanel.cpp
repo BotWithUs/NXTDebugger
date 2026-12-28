@@ -1,5 +1,6 @@
 #include "Panels.h"
 
+#include "app/AgentFrame.h"
 #include "app/App.h"
 #include "app/Theme.h"
 #include "attach/ProcessList.h"
@@ -51,6 +52,7 @@ void DrawAttachedHero(app::App &a)
         if (ImGui::Button("Detach"))
         {
             a.session.Close();
+            app::FollowSession(a);
             a.events.Reset();
         }
         ImGui::EndGroup();
@@ -110,6 +112,7 @@ void DrawCandidateList(app::App &a, std::vector<attach::ProcessEntry> &list)
             if (ImGui::Button("Attach", ImVec2(-FLT_MIN, 0)))
             {
                 a.session.Open(p.pid);
+                app::FollowSession(a);
                 a.events.Reset();
             }
             ImGui::PopID();

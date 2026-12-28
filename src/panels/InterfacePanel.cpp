@@ -323,10 +323,9 @@ void ClearTree(PanelState &s)
 
 void EnsureConnection(app::App &a, PanelState &s)
 {
-    // App owns the shared client's connect/disconnect (App::UpdateRpcConnection);
-    // this panel only points at it and resets its derived state when the
-    // attached pid changes. Until App::rpc has followed a new attach it still
-    // reaches the previous client, whose tree must not be read as this one's.
+    // app::FollowSession owns the shared client's connect/disconnect; this panel
+    // only points at it and resets its derived state when the attached pid
+    // changes. A client that is not the attached one's must not be read as such.
     s.rpc = app::IsAgentFrameCurrent(a) ? &a.rpc : nullptr;
     DWORD pid = a.session.IsOpen() ? a.session.Pid() : 0;
     if (pid == s.lastAttachedPid)
@@ -336,6 +335,7 @@ void EnsureConnection(app::App &a, PanelState &s)
     s.prevOpen.clear();
     s.diffs.clear();
     ClearTree(s);
+    s.treeError[0]  = 0;
     s.selectedIface = -1;
     s.selectedComp  = -1;
     s.selectedValid = false;
@@ -402,7 +402,13 @@ const OpenDiff *FindDiff(const PanelState &s, int32_t id)
 
 bool CallTree(PanelState &s, int32_t iface)
 {
-    if (!s.rpc || !s.rpc->IsConnected()) return false;
+    if (!s.rpc || !s.rpc->IsConnected())
+    {
+        std::snprintf(s.treeError, sizeof(s.treeError),
+                      "get_interface_tree: not connected to the agent");
+        ClearTree(s);
+        return false;
+    }
     std::vector<uint8_t> params;
     EncodeIfaceComp(params, iface, 0);
     std::vector<uint8_t> reply;
@@ -616,6 +622,27 @@ void HandleStaleTree(PanelState &s, const int32_t *open, uint32_t openCount)
 // Pick mode update (Q3: in-flight flag bounds queue to 1)
 // ---------------------------------------------------------------------------
 
+// Selects the picked component. In another interface the loaded tree is the wrong
+// one, so it is read again, once per change of interface, even when that fails. The
+// root interface is never in the snapshot's open list, and HandleStaleTree drops an
+// unlisted selection on the next frame: reading its tree would repeat on every poll.
+void ApplyPick(app::App &a, PanelState &s, const Comp &hit)
+{
+    const bool isOtherIface = hit.iface != s.selectedIface;
+    AdoptComponent(a, s, hit);
+    if (!isOtherIface)
+    {
+        return;
+    }
+    if (std::find(s.prevOpen.begin(), s.prevOpen.end(), hit.iface) == s.prevOpen.end())
+    {
+        ClearTree(s);
+        return;
+    }
+    RefreshTree(s, hit.iface);
+    s.lastTreeFetch = GetTickCount();
+}
+
 void UpdatePickMode(app::App &a, PanelState &s)
 {
     if (!s.pickActive) { s.pickInFlight = false; return; }
@@ -645,8 +672,7 @@ void UpdatePickMode(app::App &a, PanelState &s)
         // staring at the last component they hovered.
         return;
     }
-    AdoptComponent(a, s, hit);
-    s.selectedIface = hit.iface;
+    ApplyPick(a, s, hit);
 }
 
 // ---------------------------------------------------------------------------

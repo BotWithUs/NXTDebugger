@@ -36,11 +36,16 @@ void UpdateRpcConnection(App &a)
 
 }
 
-void UpdateAgentFrame(App &a)
+void FollowSession(App &a)
 {
     // Clear what the layers drew while the outgoing connection still exists.
     overlay::ReleaseLayersOnDetach(a);
     UpdateRpcConnection(a);
+}
+
+void UpdateAgentFrame(App &a)
+{
+    FollowSession(a);
     overlay::UpdateLayers(a);
 }
 
