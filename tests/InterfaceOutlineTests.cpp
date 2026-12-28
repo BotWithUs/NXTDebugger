@@ -232,9 +232,10 @@ void TestDrawable()
     CheckEq("nothing selected", HasVisibleBoxes(v), 0);
     CheckStr("  reason", Reason(v), "Nothing to draw: select an interface in ");
 
-    v.iface  = 1473;
-    v.layout = { 1067, 600 };
-    v.boxes  = { Box(0, 0, 10, 10) };
+    v.iface     = 1473;
+    v.treeIface = 1473;
+    v.layout    = { 1067, 600 };
+    v.boxes     = { Box(0, 0, 10, 10) };
     v.boxes[0].hidden = 1;
     CheckEq("only a hidden box", HasVisibleBoxes(v), 0);
     CheckStr("  reason", Reason(v), "Nothing to draw: the interface has no vi");
@@ -246,6 +247,32 @@ void TestDrawable()
     v.layout = {};
     CheckEq("a visible box, layout size unknown", HasVisibleBoxes(v), 0);
     CheckStr("  reason", Reason(v), "Nothing to draw: the size of the game's ");
+}
+
+// The view as the Interfaces panel publishes it after each outcome of a fetch.
+void TestTreeNotRead()
+{
+    constexpr const char *kNotRead   = "Nothing to draw: the interface's compone";
+    constexpr const char *kNoVisible = "Nothing to draw: the interface has no vi";
+
+    InterfaceView v;
+    v.iface = 1473;
+    CheckStr("failed fetch, no nodes", Reason(v), kNotRead);
+
+    v.treeIface = 1473;
+    CheckStr("read, and really empty", Reason(v), kNoVisible);
+
+    v.iface = 1464;
+    CheckStr("new selection, only the old interface's tree read", Reason(v), kNotRead);
+
+    // With no connection the panel keeps listing the last tree.
+    v.iface     = 1473;
+    v.treeIface = -1;
+    v.boxes     = { Box(0, 0, 10, 10) };
+    CheckStr("failed fetch, old nodes kept", Reason(v), kNotRead);
+
+    v.iface = -1;
+    CheckStr("selection cleared", Reason(v), "Nothing to draw: select an interface in ");
 }
 
 }
@@ -264,5 +291,6 @@ int main()
         { "layout reply", TestLayoutReply },
         { "malformed layout reply", TestLayoutReplyMalformed },
         { "drawable", TestDrawable },
+        { "tree not read", TestTreeNotRead },
     });
 }

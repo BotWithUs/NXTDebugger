@@ -41,6 +41,7 @@ struct LayoutSize
 struct InterfaceView
 {
     int32_t                 iface      = -1;
+    int32_t                 treeIface  = -1;    // whose tree the last fetch read, -1 if it failed
     std::vector<OverlayBox> boxes;
     LayoutSize              layout;             // read with the tree `boxes` came from
     int32_t                 hoverComp  = -1;    // picked/selected comp id, -1 if none

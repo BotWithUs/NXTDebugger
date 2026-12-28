@@ -44,4 +44,9 @@ void UpdateAgentFrame(App &a)
     overlay::UpdateLayers(a);
 }
 
+bool IsAgentFrameCurrent(const App &a)
+{
+    return a.session.IsOpen() && a.session.Pid() == a.rpcConnectedPid;
+}
+
 }

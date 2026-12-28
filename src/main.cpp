@@ -1,3 +1,4 @@
+#include "app/AgentFrame.h"
 #include "app/App.h"
 #include "app/Theme.h"
 #include "log/Log.h"
@@ -396,10 +397,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
         // External interface overlay -- a separate transparent, click-through
         // window just above the game in z-order, with its own GL + ImGui
         // context. Lazily created when enabled, attached and there are boxes to
-        // paint; destroyed when disabled or on a pid change. It
-        // reads app.interfaceView read-only (no pipe, no RPC) and restores the
-        // main GL + ImGui current state before returning.
-        if (app.overlayEnabled && app.session.IsOpen())
+        // paint; destroyed when disabled or on a pid change. A client attached
+        // during this frame waits for the next one: the view may still hold the
+        // previous client's boxes. It reads app.interfaceView read-only (no pipe, no
+        // RPC) and restores the main GL + ImGui current state before returning.
+        if (app.overlayEnabled && nxtdbg::app::IsAgentFrameCurrent(app))
         {
             if (nxtdbg::overlay::IsCreated(overlay)
                 && overlay.gamePid != app.session.Pid())
