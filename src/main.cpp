@@ -1,6 +1,7 @@
 #include "app/App.h"
 #include "app/Theme.h"
 #include "log/Log.h"
+#include "overlay/InterfaceOutline.h"
 #include "overlay/OverlayWindow.h"
 
 #include "imgui.h"
