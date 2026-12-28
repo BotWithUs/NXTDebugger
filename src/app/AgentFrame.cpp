@@ -24,6 +24,9 @@ void UpdateRpcConnection(App &a)
     {
         a.rpc.Disconnect();
         a.rpcConnectedPid = pid;
+        // Another client's boxes and layout size. The Interfaces panel rewrites
+        // the view only while it is drawn, so a hidden panel would leave them.
+        a.interfaceView = {};
     }
     if (pid != 0 && !a.rpc.IsConnected())
     {

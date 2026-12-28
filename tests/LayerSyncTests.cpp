@@ -232,6 +232,30 @@ void TestMoveToAnotherPidClears()
     CheckEq("other pid: sent maps empty", TotalSentDraws(h.a.layers), 0);
 }
 
+// The Interfaces panel rewrites the shared view only while it is drawn, so the
+// frame itself has to drop another client's boxes and layout size.
+void TestPidChangeDropsInterfaceView()
+{
+    Harness h;
+    if (!SetupWithDraws(h))
+    {
+        return;
+    }
+    h.a.interfaceView.iface  = 1473;
+    h.a.interfaceView.layout = { 1067, 600 };
+    h.a.interfaceView.boxes.resize(3);
+    h.Frame();
+    CheckEq("same pid: boxes kept", static_cast<long long>(h.a.interfaceView.boxes.size()), 3);
+    CheckEq("same pid: layout kept", h.a.interfaceView.layout.w, 1067);
+
+    h.a.session.Close();
+    h.Frame();
+    CheckEq("detach: boxes gone", static_cast<long long>(h.a.interfaceView.boxes.size()), 0);
+    CheckEq("detach: layout width gone", h.a.interfaceView.layout.w, 0);
+    CheckEq("detach: layout height gone", h.a.interfaceView.layout.h, 0);
+    CheckEq("detach: no interface selected", h.a.interfaceView.iface, -1);
+}
+
 // A re-attach can drop one connection and open the next between two frames, so
 // the driver sees "connected" both times. Only this process may be opened: the
 // old connection is put on record as another pid's.
@@ -396,6 +420,7 @@ int main()
         { "resend age", TestResendAge },
         { "detach clears", TestDetachClears },
         { "move to another pid clears", TestMoveToAnotherPidClears },
+        { "pid change drops the interface view", TestPidChangeDropsInterfaceView },
         { "new pid without a visible disconnect", TestNewPidWithoutVisibleDisconnect },
         { "partial batch is sent again", TestPartialBatchIsSentAgain },
         { "rejected layer is cleared", TestRejectedLayerIsCleared },
