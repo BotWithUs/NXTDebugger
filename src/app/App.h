@@ -82,7 +82,7 @@ struct App
     // interface's component boxes into `interfaceView`; main.cpp drives a
     // separate transparent, click-through, topmost OverlayWindow that paints
     // them on top of the live game. The overlay reads this read-only — it opens
-    // no pipe and adds no RPC traffic (it rides the panel's existing fetch).
+    // no pipe and issues no RPC (the panel reads the layout size with each tree).
     InterfaceView         interfaceView;
     bool                  overlayEnabled       = false;
     bool                  overlayShowAllLabels = false;

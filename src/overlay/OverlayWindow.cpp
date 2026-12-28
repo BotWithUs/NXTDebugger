@@ -2,6 +2,7 @@
 
 #include "app/App.h"
 #include "app/Theme.h"
+#include "overlay/InterfaceOutline.h"
 
 #include "ipc/WireCategory.h"   // component category (published wire schema)
 
@@ -302,10 +303,11 @@ void StyleForCategory(int32_t category, bool isHover, ImU32 &outCol, float &outT
     }
 }
 
-void DrawOneBox(ImDrawList *dl, const app::OverlayBox &b, bool showLabel, bool isHover)
+void DrawOneBox(ImDrawList *dl, const app::OverlayBox &b, const PixelRect &rect,
+                bool showLabel, bool isHover)
 {
-    ImVec2 p0(static_cast<float>(b.x), static_cast<float>(b.y));
-    ImVec2 p1(static_cast<float>(b.x + b.w), static_cast<float>(b.y + b.h));
+    const ImVec2 p0(rect.left, rect.top);
+    const ImVec2 p1(rect.right, rect.bottom);
 
     ImU32 col   = theme::kTextDim;
     float thick = 1.0f;
@@ -317,8 +319,7 @@ void DrawOneBox(ImDrawList *dl, const app::OverlayBox &b, bool showLabel, bool i
     }
     dl->AddRect(p0, p1, col, 0.0f, 0, thick);
 
-    const bool big = (b.w >= 36 && b.h >= 14);
-    if (b.label[0] && (isHover || (showLabel && big)))
+    if (b.label[0] && (isHover || (showLabel && HasRoomForLabel(rect))))
     {
         ImVec2 at(p0.x + 3.0f, p0.y + 1.0f);
         dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 200), b.label);
@@ -328,14 +329,15 @@ void DrawOneBox(ImDrawList *dl, const app::OverlayBox &b, bool showLabel, bool i
 
 // The overlay never paints text of its own: with nothing selected the window
 // is hidden, and the Layers panel says why.
-void DrawBoxes(app::App &a)
+void DrawBoxes(app::App &a, int clientW, int clientH)
 {
     const app::InterfaceView &v = a.interfaceView;
     ImDrawList *dl = ImGui::GetForegroundDrawList();
 
     // Containers first (BFS order already puts parents before leaves), then the
     // hovered box last so it sits on top of everything it overlaps.
-    int hoverIdx = -1;
+    int       hoverIdx = -1;
+    PixelRect rect;
     for (size_t i = 0; i < v.boxes.size(); ++i)
     {
         const app::OverlayBox &b = v.boxes[i];
@@ -348,11 +350,19 @@ void DrawBoxes(app::App &a)
             hoverIdx = static_cast<int>(i);
             continue;
         }
-        DrawOneBox(dl, b, a.overlayShowAllLabels, false);
+        if (ToClientPixels(b, v.layout, clientW, clientH, rect))
+        {
+            DrawOneBox(dl, b, rect, a.overlayShowAllLabels, false);
+        }
     }
-    if (hoverIdx >= 0)
+    if (hoverIdx < 0)
     {
-        DrawOneBox(dl, v.boxes[static_cast<size_t>(hoverIdx)], true, true);
+        return;
+    }
+    const app::OverlayBox &hovered = v.boxes[static_cast<size_t>(hoverIdx)];
+    if (ToClientPixels(hovered, v.layout, clientW, clientH, rect))
+    {
+        DrawOneBox(dl, hovered, rect, true, true);
     }
 }
 
@@ -381,18 +391,6 @@ void UnregisterWindowClass(HINSTANCE inst)
 bool IsCreated(const OverlayWindow &o)
 {
     return o.hwnd != nullptr;
-}
-
-bool HasVisibleBoxes(const app::InterfaceView &v)
-{
-    for (const app::OverlayBox &b : v.boxes)
-    {
-        if (b.hidden != 1)
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 bool Create(OverlayWindow &o, HINSTANCE inst, DWORD gamePid)
@@ -429,7 +427,7 @@ void RenderFrame(OverlayWindow &o, app::App &a)
     if (!HasVisibleBoxes(a.interfaceView))
     {
         HideOverlay(o);
-        return;   // nothing selected / nothing visible: no window on screen
+        return;   // nothing selected, visible or placeable: no window on screen
     }
     int w = 0;
     int h = 0;
@@ -451,7 +449,7 @@ void RenderFrame(OverlayWindow &o, app::App &a)
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
-    DrawBoxes(a);
+    DrawBoxes(a, w, h);
     ImGui::Render();
 
     glViewport(0, 0, w, h);

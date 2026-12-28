@@ -410,6 +410,31 @@ compile-options = [
 name = "layers"
 command = "$<TARGET_FILE:nxt_debugger_layer_tests>"
 
+# --- nxt_debugger_outline_tests (ctest) ---
+# The interface overlay's pure half (overlay/InterfaceOutline.cpp): the layout
+# size reply, interface units to client pixels, and what counts as drawable.
+[target.nxt_debugger_outline_tests]
+type = "executable"
+sources = [
+    "tests/InterfaceOutlineTests.cpp",
+    "src/overlay/InterfaceOutline.cpp",
+    "wire/rpc/MsgPack.cpp",
+]
+headers = ["tests/support/Check.h"]
+compile-features = ["cxx_std_23"]
+include-directories = ["src", "tests", "wire"]
+compile-definitions = [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+]
+compile-options = [
+    "/W4", "/WX", "/utf-8", "/permissive-", "/Zc:preprocessor",
+]
+
+[[test]]
+name = "outline"
+command = "$<TARGET_FILE:nxt_debugger_outline_tests>"
+
 # --- nxt_debugger_pipe_tests (ctest) ---
 # The control pipe's transport (src/ctl/PipeServer.cpp) with a real client on
 # the test's own per-pid pipe name, and nothing else linked.

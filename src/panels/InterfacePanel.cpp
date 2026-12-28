@@ -3,6 +3,7 @@
 
 #include "app/App.h"
 #include "app/Theme.h"
+#include "overlay/InterfaceOutline.h"
 #include "rpc/MsgPack.h"
 #include "rpc/RpcClient.h"
 #include "wire/CategoryName.h"
@@ -264,7 +265,9 @@ struct PanelState
     char                 ifaceFilter[64] = {};
 
     // Pane 2
+    int32_t              rootIface       = -1;   // from this frame's snapshot, -1 if none
     int32_t              selectedIface   = -1;
+    app::LayoutSize      layout;                 // read with `tree`; zero when unknown
     std::vector<Comp>    tree;
     std::vector<int32_t> childCount;     // direct children per node (by tree index)
     // Child indices per node, precomputed at decode. Lets DrawTreeNode recurse
@@ -301,6 +304,16 @@ PanelState &State()
     return s;
 }
 
+// The tree and the layout size its rects are measured in go together: neither
+// may outlive the other.
+void ClearTree(PanelState &s)
+{
+    s.tree.clear();
+    s.childCount.clear();
+    s.children.clear();
+    s.layout = {};
+}
+
 // ---------------------------------------------------------------------------
 // Per-frame connection mgmt + diff tracking
 // ---------------------------------------------------------------------------
@@ -318,9 +331,7 @@ void EnsureConnection(app::App &a, PanelState &s)
     }
     s.prevOpen.clear();
     s.diffs.clear();
-    s.tree.clear();
-    s.childCount.clear();
-    s.children.clear();
+    ClearTree(s);
     s.selectedIface = -1;
     s.selectedComp  = -1;
     s.selectedValid = false;
@@ -399,18 +410,14 @@ bool CallTree(PanelState &s, int32_t iface)
     {
         std::snprintf(s.treeError, sizeof(s.treeError),
                       "get_interface_tree status=%d", static_cast<int>(st));
-        s.tree.clear();
-        s.childCount.clear();
-        s.children.clear();
+        ClearTree(s);
         return false;
     }
     if (!DecodeTreeReply(reply, s.tree))
     {
         std::snprintf(s.treeError, sizeof(s.treeError),
                       "tree reply did not decode");
-        s.tree.clear();
-        s.childCount.clear();
-        s.children.clear();
+        ClearTree(s);
         return false;
     }
     s.treeError[0] = 0;
@@ -435,16 +442,24 @@ bool CallTree(PanelState &s, int32_t iface)
     return true;
 }
 
-bool CallGetComponent(PanelState &s, int32_t iface, int32_t comp, Comp &out)
+bool CallGetComponentRaw(PanelState &s, int32_t iface, int32_t comp,
+                         std::vector<uint8_t> &outReply)
 {
-    if (!s.rpc || !s.rpc->IsConnected()) return false;
+    if (!s.rpc || !s.rpc->IsConnected())
+    {
+        return false;
+    }
     std::vector<uint8_t> params;
     EncodeIfaceComp(params, iface, comp);
+    return s.rpc->Call("get_component", params.data(),
+                       static_cast<uint32_t>(params.size()),
+                       outReply, kRpcTimeoutMs) == rpc::CallStatus::Ok;
+}
+
+bool CallGetComponent(PanelState &s, int32_t iface, int32_t comp, Comp &out)
+{
     std::vector<uint8_t> reply;
-    auto st = s.rpc->Call("get_component", params.data(),
-                         static_cast<uint32_t>(params.size()),
-                         reply, kRpcTimeoutMs);
-    if (st != rpc::CallStatus::Ok) return false;
+    if (!CallGetComponentRaw(s, iface, comp, reply)) return false;
     Comp tmp;
     if (!DecodeSingleComp(reply, tmp)) return false;
     if (tmp.iface < 0) return false;
@@ -467,6 +482,31 @@ bool CallFindAt(PanelState &s, int32_t sx, int32_t sy, Comp &out)
     if (tmp.iface < 0) return false;
     out = std::move(tmp);
     return true;
+}
+
+// Component 0 of the root interface spans the game's whole client area, so its
+// size is what the tree's rects are scaled by. The agent's own component
+// highlights use the same component. Zero when it cannot be read.
+app::LayoutSize CallLayoutSize(PanelState &s)
+{
+    std::vector<uint8_t> reply;
+    if (s.rootIface < 0 || !CallGetComponentRaw(s, s.rootIface, 0, reply))
+    {
+        return {};
+    }
+    return overlay::DecodeLayoutSize(reply.data(), reply.size());
+}
+
+// Every tree fetch goes through here, so the layout size always comes from the
+// same refresh as the tree. The old size is dropped first: a failed read must
+// leave none.
+void RefreshTree(PanelState &s, int32_t iface)
+{
+    s.layout = {};
+    if (CallTree(s, iface))
+    {
+        s.layout = CallLayoutSize(s);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -543,8 +583,7 @@ void ClearSelection(PanelState &s)
     s.selectedIface = -1;
     s.selectedComp  = -1;
     s.selectedValid = false;
-    s.tree.clear();
-    s.childCount.clear();
+    ClearTree(s);
     s.treeError[0]  = 0;
 }
 
@@ -667,7 +706,7 @@ void DrawIfaceRow(app::App &a, PanelState &s, int32_t id, uint8_t rawFlags)
             s.selectedComp  = -1;
             s.selectedValid = false;
             s.lastTreeFetch = 0;
-            CallTree(s, id);
+            RefreshTree(s, id);
             // Auto-select the root of the freshly-loaded tree so Pane 3
             // shows something instead of an empty card.
             if (!s.tree.empty()) AdoptComponent(a, s, s.tree.front());
@@ -772,7 +811,7 @@ void DrawTreeControls(PanelState &s)
 {
     if (ImGui::Button("Refresh"))
     {
-        if (s.selectedIface >= 0) CallTree(s, s.selectedIface);
+        if (s.selectedIface >= 0) RefreshTree(s, s.selectedIface);
     }
     ImGui::SameLine();
     ImGui::Checkbox("Auto", &s.autoRefresh);
@@ -1103,15 +1142,16 @@ void DrawPaneSelected(app::App &a, PanelState &s)
 
 // Mirror the box-relevant slice of the freshly-fetched tree into the shared
 // App view-model so the external overlay can paint it. Sole writer of
-// app::App::interfaceView. Cheap: a shallow copy of a few hundred small PODs,
-// piggybacking on data the panel already fetched — no extra RPC. The agent
-// already reports x/y in absolute client space (it accumulates the parent chain
-// and the sub-interface mount offset producer-side), so boxes copy x/y/w/h
-// verbatim — no debugger-side coordinate math.
+// app::App::interfaceView, apart from the reset on a pid change. Cheap: a shallow copy of a few hundred small PODs,
+// piggybacking on data RefreshTree already fetched — no RPC here. The agent
+// reports x/y as absolute interface units (it accumulates the parent chain and
+// the sub-interface mount offset producer-side), so boxes copy x/y/w/h verbatim;
+// the overlay scales them by `layout` when it knows the game's client size.
 void PublishOverlayView(app::App &a, PanelState &s)
 {
     app::InterfaceView &v = a.interfaceView;
     v.iface      = s.selectedIface;
+    v.layout     = s.layout;
     v.pickActive = s.pickActive;
     v.hoverComp  = s.selectedValid ? s.selected.comp : -1;
     v.hoverSub   = s.selectedValid ? s.selected.sub  : -1;
@@ -1154,7 +1194,7 @@ void MaybeAutoRefresh(app::App &a, PanelState &s)
     if (s.selectedIface < 0) return;
     DWORD now = GetTickCount();
     if (now - s.lastTreeFetch < static_cast<DWORD>(s.refreshMs)) return;
-    CallTree(s, s.selectedIface);
+    RefreshTree(s, s.selectedIface);
     s.lastTreeFetch = now;
     // Refresh the selection from the new tree if it's still there.
     if (s.selectedValid)
@@ -1193,12 +1233,17 @@ void DrawInterfacePanel(app::App &a)
     // value cannot index past the ids or the index-parallel flags.
     const auto *snap = wire::CurrentSnapshot(a.session);
     const wire::OpenIfaceList open = wire::ReadOpenIfaces(snap);
+    s.rootIface = snap ? snap->rootIfaceId : -1;
     const float dt = ImGui::GetIO().DeltaTime;
 
     if (snap)
     {
         UpdateDiffs(s, open.ids, open.count, dt);
         HandleStaleTree(s, open.ids, open.count);
+    }
+    if (s.rootIface < 0)
+    {
+        s.layout = {};   // no root interface: a size read earlier no longer applies
     }
     MaybeAutoRefresh(a, s);
     UpdatePickMode(a, s);
