@@ -256,6 +256,46 @@ void TestPidChangeDropsInterfaceView()
     CheckEq("detach: no interface selected", h.a.interfaceView.iface, -1);
 }
 
+// main.cpp asks this before the overlay uses the view. An attach after the agent
+// frame leaves the old client's boxes in it until the next one. Only this process
+// may be opened, so the old client is another pid on record.
+void TestViewWaitsForTheAttachedClient()
+{
+    using nxtdbg::app::IsAgentFrameCurrent;
+    Harness h;
+    if (!SetupWithDraws(h))
+    {
+        return;
+    }
+    CheckTrue("same client: view usable", IsAgentFrameCurrent(h.a));
+
+    h.a.rpcConnectedPid = h.a.session.Pid() + 1;
+    h.a.interfaceView.boxes.resize(3);
+    CheckTrue("other client's boxes: not usable", !IsAgentFrameCurrent(h.a));
+    h.Frame();
+    CheckTrue("next frame: usable", IsAgentFrameCurrent(h.a));
+    CheckEq("next frame: old boxes gone",
+            static_cast<long long>(h.a.interfaceView.boxes.size()), 0);
+
+    h.a.session.Close();
+    CheckTrue("detached: not usable", !IsAgentFrameCurrent(h.a));
+    h.Frame();
+    CheckTrue("detached, next frame: not usable", !IsAgentFrameCurrent(h.a));
+}
+
+// The overlay needs no pipe, so an agent that does not answer must not hide it.
+void TestViewUsableWithoutRpc()
+{
+    using nxtdbg::app::IsAgentFrameCurrent;
+    const test::OwnedHandle section = test::PublishSection(*test::MakeSnapshot());
+    nxtdbg::app::App        a;
+    CheckTrue("no agent pipe: attached", a.session.Open(GetCurrentProcessId()));
+    CheckTrue("first attach: waits for the agent frame", !IsAgentFrameCurrent(a));
+    nxtdbg::app::UpdateAgentFrame(a);
+    CheckTrue("no agent pipe: not connected", !a.rpc.IsConnected());
+    CheckTrue("no agent pipe: view usable", IsAgentFrameCurrent(a));
+}
+
 // A re-attach can drop one connection and open the next between two frames, so
 // the driver sees "connected" both times. Only this process may be opened: the
 // old connection is put on record as another pid's.
@@ -421,6 +461,8 @@ int main()
         { "detach clears", TestDetachClears },
         { "move to another pid clears", TestMoveToAnotherPidClears },
         { "pid change drops the interface view", TestPidChangeDropsInterfaceView },
+        { "view waits for the attached client", TestViewWaitsForTheAttachedClient },
+        { "view usable without rpc", TestViewUsableWithoutRpc },
         { "new pid without a visible disconnect", TestNewPidWithoutVisibleDisconnect },
         { "partial batch is sent again", TestPartialBatchIsSentAgain },
         { "rejected layer is cleared", TestRejectedLayerIsCleared },

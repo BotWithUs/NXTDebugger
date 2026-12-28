@@ -112,6 +112,11 @@ const char *NothingToDrawReason(const app::InterfaceView &v)
     {
         return "Nothing to draw: select an interface in the Interfaces panel.";
     }
+    if (v.treeIface != v.iface)
+    {
+        return "Nothing to draw: the interface's component tree could not be read, or has not "
+               "been read yet. Each refresh in the Interfaces panel reads it again.";
+    }
     if (!HasVisibleNode(v))
     {
         return "Nothing to draw: the interface has no visible components.";

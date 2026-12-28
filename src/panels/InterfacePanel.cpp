@@ -1,6 +1,7 @@
 #include "InterfacePanel.h"
 #include "Panels.h"
 
+#include "app/AgentFrame.h"
 #include "app/App.h"
 #include "app/Theme.h"
 #include "overlay/InterfaceOutline.h"
@@ -267,6 +268,7 @@ struct PanelState
     // Pane 2
     int32_t              rootIface       = -1;   // from this frame's snapshot, -1 if none
     int32_t              selectedIface   = -1;
+    int32_t              treeIface       = -1;   // whose tree the last fetch read, -1 if it failed
     app::LayoutSize      layout;                 // read with `tree`; zero when unknown
     std::vector<Comp>    tree;
     std::vector<int32_t> childCount;     // direct children per node (by tree index)
@@ -311,7 +313,8 @@ void ClearTree(PanelState &s)
     s.tree.clear();
     s.childCount.clear();
     s.children.clear();
-    s.layout = {};
+    s.treeIface = -1;
+    s.layout    = {};
 }
 
 // ---------------------------------------------------------------------------
@@ -322,8 +325,9 @@ void EnsureConnection(app::App &a, PanelState &s)
 {
     // App owns the shared client's connect/disconnect (App::UpdateRpcConnection);
     // this panel only points at it and resets its derived state when the
-    // attached pid changes.
-    s.rpc = &a.rpc;
+    // attached pid changes. Until App::rpc has followed a new attach it still
+    // reaches the previous client, whose tree must not be read as this one's.
+    s.rpc = app::IsAgentFrameCurrent(a) ? &a.rpc : nullptr;
     DWORD pid = a.session.IsOpen() ? a.session.Pid() : 0;
     if (pid == s.lastAttachedPid)
     {
@@ -503,8 +507,14 @@ app::LayoutSize CallLayoutSize(PanelState &s)
 // thread answers, so it does not cost a second blocking call.
 void RefreshTree(PanelState &s, int32_t iface)
 {
-    s.layout = {};
-    if (CallTree(s, iface) && !s.tree.empty())
+    s.treeIface = -1;
+    s.layout    = {};
+    if (!CallTree(s, iface))
+    {
+        return;
+    }
+    s.treeIface = iface;
+    if (!s.tree.empty())
     {
         s.layout = CallLayoutSize(s);
     }
@@ -1153,6 +1163,7 @@ void PublishOverlayView(app::App &a, PanelState &s)
 {
     app::InterfaceView &v = a.interfaceView;
     v.iface      = s.selectedIface;
+    v.treeIface  = s.treeIface;
     v.layout     = s.layout;
     v.pickActive = s.pickActive;
     v.hoverComp  = s.selectedValid ? s.selected.comp : -1;

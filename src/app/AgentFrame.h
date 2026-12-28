@@ -11,4 +11,10 @@ struct App;
 // the tests run this function rather than a copy of it.
 void UpdateAgentFrame(App &a);
 
+// Whether App::rpc and App::interfaceView belong to the attached client. False
+// when detached, and from an attach made later in a frame (by the control pipe or
+// the Attach panel) until the next UpdateAgentFrame. A failed RPC connect does not
+// make it false.
+bool IsAgentFrameCurrent(const App &a);
+
 }
